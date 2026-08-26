@@ -1,0 +1,780 @@
+     1→"use client";
+     2→
+     3→/** Well Intelligence — per-tab content components (Task 7-a). */
+     4→
+     5→import * as React from "react";
+     6→import {
+     7→  AlertTriangle, ArrowRight, BookOpenCheck, CircleDot, Clock3, FileStack, Gauge,
+     8→  MapPin, RefreshCw, ShieldAlert, Sparkles, TrendingUp,
+     9→} from "lucide-react";
+    10→import {
+    11→  ResponsiveContainer, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+    12→} from "recharts";
+    13→import { Badge } from "@/components/ui/badge";
+    14→import { Button } from "@/components/ui/button";
+    15→import {
+    16→  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+    17→} from "@/components/ui/select";
+    18→import { Panel, RiskChip, AILabel, StateBlock, riskColor } from "@/components/shared/ui-kit";
+    19→import { api, fmtNum, fmtHours } from "@/components/shared/api";
+    20→import { navigateTo } from "@/components/shared/router";
+    21→import { EVENT_LABELS, NPT_LABELS, CHART_COLORS, AI_DISCLAIMER, DEMO_DATA_NOTICE } from "@/lib/constants";
+    22→import {
+    23→  TOOLTIP_STYLE, downsample, fmtDate, parseJsonArray, worstSeverity, eventFormationName,
+    24→  type WellProfileResponse, type WellProfileData as Profile, type ParameterSample,
+    25→  type RisksResponse,
+    26→} from "./shared";
+    27→
+    28→export interface WiPayload extends Omit<WellProfileResponse, "profile"> {
+    29→  profile: Profile;
+    30→}
+    31→
+    32→function ChartTooltip() {
+    33→  return <Tooltip contentStyle={TOOLTIP_STYLE} />;
+    34→}
+    35→
+    36→function Fact({ label, value }: { label: string; value: React.ReactNode }) {
+    37→  return (
+    38→    <div className="rounded-lg border border-border/60 bg-secondary/30 px-3 py-2 min-w-0">
+    39→      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</p>
+    40→      <p className="text-xs font-medium mt-0.5 mono-num truncate" title={typeof value === "string" ? value : undefined}>{value}</p>
+    41→    </div>
+    42→  );
+    43→}
+    44→
+    45→// ------------------------------------------------------------------ Overview
+    46→
+    47→export function OverviewTab({ data }: { data: WiPayload }) {
+    48→  const p = data.profile;
+    49→  return (
+    50→    <div className="space-y-4">
+    51→      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2">
+    52→        <Fact label="Operator" value={p.operator ?? "—"} />
+    53→        <Fact label="Rig" value={p.rigName ?? "—"} />
+    54→        <Fact label="Deviation" value={p.deviationType} />
+    55→        <Fact label="Spud → Completion" value={`${fmtDate(p.spudDate)} → ${fmtDate(p.completionDate)}`} />
+    56→        <Fact label="Avg ROP" value={p.totals.avgRop != null ? `${p.totals.avgRop.toFixed(1)} m/h` : "—"} />
+    57→        <Fact label="Max Pore Pressure" value={p.totals.maxPorePpg != null ? `${p.totals.maxPorePpg.toFixed(1)} ppg` : "—"} />
+    58→        <Fact label="Primary Formation" value={p.primaryFormation ?? p.plannedFormation ?? "—"} />
+    59→        <Fact label="Coordinates" value={`${p.latitude.toFixed(4)}, ${p.longitude.toFixed(4)}`} />
+    60→        <Fact label="Field" value={p.fieldName} />
+    61→        <Fact label="Year" value={p.year ?? "—"} />
+    62→        <Fact label="Risk Score" value={`${Math.round((p.riskScore ?? 0) * 100)}%`} />
+    63→        <Fact label="Distance to W-501" value={!p.isPlanned && p.distanceToPlannedKm != null ? `${p.distanceToPlannedKm} km` : "—"} />
+    64→      </div>
+    65→
+    66→      <div className="grid lg:grid-cols-5 gap-4">
+    67→        <Panel title="Formation Tops" subtitle="tops / bottoms encountered in-hole" className="lg:col-span-3">
+    68→          <div className="overflow-x-auto max-h-[300px] overflow-y-auto scrollbar-thin -mx-1">
+    69→            <table className="w-full text-left text-xs" aria-label="Formation tops">
+    70→              <thead className="sticky top-0 glass-strong z-10">
+    71→                <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+    72→                  <th className="py-2 px-2">Formation</th>
+    73→                  <th className="py-2 px-2">Lithology</th>
+    74→                  <th className="py-2 px-2 text-right">Top MD</th>
+    75→                  <th className="py-2 px-2 text-right">Bottom MD</th>
+    76→                  <th className="py-2 px-2 text-right">Avg ROP</th>
+    77→                </tr>
+    78→              </thead>
+    79→              <tbody>
+    80→                {data.formations.map((f) => (
+    81→                  <tr key={`${f.name}-${f.topMdM}`} className="border-t border-border/40 hover:bg-secondary/40 transition-colors">
+    82→                    <td className="py-2 px-2">
+    83→                      <span className="inline-flex items-center gap-1.5">
+    84→                        <span className="h-2 w-2 rounded-full shrink-0" style={{ background: f.colorHex || "#22d3ee" }} />
+    85→                        <span className="font-medium">{f.name}</span>
+    86→                      </span>
+    87→                    </td>
+    88→                    <td className="py-2 px-2 text-muted-foreground">{f.lithology}</td>
+    89→                    <td className="py-2 px-2 text-right mono-num">{fmtNum(f.topMdM)} m</td>
+    90→                    <td className="py-2 px-2 text-right mono-num">{fmtNum(f.bottomMdM)} m</td>
+    91→                    <td className="py-2 px-2 text-right mono-num">{f.avgRopMph != null ? `${f.avgRopMph} m/h` : "—"}</td>
+    92→                  </tr>
+    93→                ))}
+    94→                {data.formations.length === 0 && (
+    95→                  <tr><td colSpan={5} className="py-6 text-center text-muted-foreground">No tops indexed.</td></tr>
+    96→                )}
+    97→              </tbody>
+    98→            </table>
+    99→          </div>
+   100→        </Panel>
+   101→
+   102→        <Panel title="Latest Events" subtitle="most recent incidents on record" className="lg:col-span-2">
+   103→          <div className="space-y-1.5 max-h-[300px] overflow-y-auto scrollbar-thin pr-0.5">
+   104→            {data.events.slice(-8).reverse().map((e) => (
+   105→              <div key={e.id} className="flex items-start gap-2 rounded-lg border border-border/60 px-2.5 py-2 hover:bg-secondary/40 transition-colors">
+   106→                <RiskChip level={e.severity} className="mt-0.5 shrink-0" />
+   107→                <div className="min-w-0">
+   108→                  <p className="text-[11px] font-medium">{EVENT_LABELS[e.eventType] ?? e.eventType} @ <span className="mono-num">{fmtNum(e.depthMdM)}</span> m</p>
+   109→                  <p className="text-[10px] text-muted-foreground line-clamp-2 mt-0.5">{e.description}</p>
+   110→                </div>
+   111→              </div>
+   112→            ))}
+   113→            {data.events.length === 0 && <StateBlock kind="empty" title="No events recorded" message="A clean borehole run." />}
+   114→          </div>
+   115→        </Panel>
+   116→      </div>
+   117→    </div>
+   118→  );
+   119→}
+   120→
+   121→// ---------------------------------------------------------------- Trajectory
+   122→
+   123→export function TrajectoryTab({ data }: { data: WiPayload }) {
+   124→  const traj = data.trajectory;
+   125→  const plan = React.useMemo(() => traj.map((t) => ({ ew: Math.round(t.ewOffsetM), ns: Math.round(t.nsOffsetM) })), [traj]);
+   126→  const incl = React.useMemo(
+   127→    () => downsample(traj.map((t) => ({ md: Math.round(t.mdM), deg: Math.round(t.inclDeg * 10) / 10 })), 120),
+   128→    [traj],
+   129→  );
+   130→
+   131→  const stats = React.useMemo(() => {
+   132→    if (traj.length === 0) return null;
+   133→    const last = traj[traj.length - 1];
+   134→    const kick = traj.find((t) => t.inclDeg >= 1);
+   135→    return {
+   136→      points: traj.length,
+   137→      finalMd: last.mdM,
+   138→      finalTvd: last.tvdM,
+   139→      maxIncl: Math.max(...traj.map((t) => t.inclDeg)),
+   140→      lateralReach: Math.round(Math.hypot(last.nsOffsetM, last.ewOffsetM)),
+   141→      kickoffMd: kick ? kick.mdM : null,
+   142→    };
+   143→  }, [traj]);
+   144→
+   145→  if (!stats) return <StateBlock kind="empty" title="No survey data" message="No trajectory stations indexed for this well." />;
+   146→
+   147→  return (
+   148→    <div className="space-y-4">
+   149→      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2">
+   150→        <Fact label="Survey Stations" value={stats.points} />
+   151→        <Fact label="Final MD" value={`${fmtNum(stats.finalMd)} m`} />
+   152→        <Fact label="Final TVD" value={`${fmtNum(stats.finalTvd)} m`} />
+   153→        <Fact label="Max Inclination" value={`${stats.maxIncl.toFixed(1)}°`} />
+   154→        <Fact label="Lateral Reach" value={`${fmtNum(stats.lateralReach)} m`} />
+   155→        <Fact label="Kick-off MD" value={stats.kickoffMd != null ? `${fmtNum(stats.kickoffMd)} m` : "vertical"} />
+   156→      </div>
+   157→
+   158→      <div className="grid lg:grid-cols-2 gap-4">
+   159→        <Panel title="Plan View — Positional Offset" subtitle="north vs east displacement from surface location (m)">
+   160→          <div className="h-[290px]" role="img" aria-label="Well trajectory plan view">
+   161→            <ResponsiveContainer width="100%" height="100%">
+   162→              <LineChart data={plan} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}>
+   163→                <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
+   164→                <XAxis dataKey="ew" tickLine={false} axisLine={false} fontSize={10} name="East offset (m)" label={{ value: "East offset (m)", position: "insideBottom", fontSize: 10, dy: 8 }} />
+   165→                <YAxis dataKey="ns" tickLine={false} axisLine={false} fontSize={10} width={44} label={{ value: "North offset (m)", angle: -90, position: "insideLeft", fontSize: 10 }} />
+   166→                <ChartTooltip />
+   167→                <Legend wrapperStyle={{ fontSize: 11 }} />
+   168→                <Line type="linear" dataKey="ns" name="North offset (m)" stroke={CHART_COLORS[0]} strokeWidth={2} dot={{ r: 2 }} activeDot={{ r: 4 }} />
+   169→              </LineChart>
+   170→            </ResponsiveContainer>
+   171→          </div>
+   172→          <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1.5">
+   173→            <MapPin className="h-3 w-3 shrink-0" /> Path shows azimuthal walk relative to the surface slot
+   174→          </p>
+   175→        </Panel>
+   176→
+   177→        <Panel title="Inclination vs Measured Depth" subtitle="build / hold / drop profile along MD">
+   178→          <div className="h-[290px]" role="img" aria-label="Inclination versus depth chart">
+   179→            <ResponsiveContainer width="100%" height="100%">
+   180→              <LineChart data={incl} margin={{ top: 8, right: 16, bottom: 4, left: 0 }}>
+   181→                <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
+   182→                <XAxis dataKey="md" tickLine={false} axisLine={false} fontSize={10} name="MD (m)" />
+   183→                <YAxis tickLine={false} axisLine={false} fontSize={10} width={34} unit="°" />
+   184→                <ChartTooltip />
+   185→                <Legend wrapperStyle={{ fontSize: 11 }} />
+   186→                <Line type="monotone" dataKey="deg" name="Inclination (°)" stroke={CHART_COLORS[5]} strokeWidth={2} dot={false} />
+   187→              </LineChart>
+   188→            </ResponsiveContainer>
+   189→          </div>
+   190→          <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1.5">
+   191→            <TrendingUp className="h-3 w-3 shrink-0" /> Incline builds through curves and holds across laterals
+   192→          </p>
+   193→        </Panel>
+   194→      </div>
+   195→    </div>
+   196→  );
+   197→}
+   198→
+   199→// ------------------------------------------------------------- Drilling params
+   200→
+   201→const PARAM_CHARTS: Array<{ key: keyof Pick<ParameterSample, "ropMph" | "wobKlb" | "rpm">; label: string; color: string; unit: string }> = [
+   202→  { key: "ropMph", label: "ROP", color: CHART_COLORS[0], unit: "m/h" },
+   203→  { key: "wobKlb", label: "WOB", color: CHART_COLORS[1], unit: "klbs" },
+   204→  { key: "rpm", label: "RPM", color: CHART_COLORS[2], unit: "rpm" },
+   205→];
+   206→
+   207→export function ParamsTab({ data }: { data: WiPayload }) {
+   208→  if (data.samples.length === 0) {
+   209→    return <StateBlock kind="empty" title="No parameter samples" message="Surface parameter feeds were not indexed for this well." />;
+   210→  }
+   211→  return (
+   212→    <div className="space-y-4">
+   213→      <p className="text-[11px] text-muted-foreground">
+   214→        Averages across <span className="mono-num">{data.samples.length}</span> samples — ROP {data.profile.totals.avgRop?.toFixed(1) ?? "—"} m/h · WOB {data.profile.totals.avgWob?.toFixed(1) ?? "—"} klbs · RPM {data.profile.totals.avgRpm?.toFixed(0) ?? "—"}
+   215→      </p>
+   216→      <div className="grid md:grid-cols-3 gap-4">
+   217→        {PARAM_CHARTS.map((c) => {
+   218→          const rows = downsample(
+   219→            data.samples.filter((s) => s[c.key] != null).map((s) => ({ md: s.mdM, v: s[c.key] as number })),
+   220→            120,
+   221→          );
+   222→          return (
+   223→            <Panel key={c.key} title={`${c.label} vs Depth`} subtitle={`surface ${c.label.toLowerCase()} along MD (${c.unit})`}>
+   224→              <div className="h-[210px]" role="img" aria-label={`${c.label} versus depth chart`}>
+   225→                <ResponsiveContainer width="100%" height="100%">
+   226→                  <LineChart data={rows} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+   227→                    <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
+   228→                    <XAxis dataKey="md" tickLine={false} axisLine={false} fontSize={9} tickFormatter={(v: number) => `${Math.round(v / 1000)}k`} />
+   229→                    <YAxis tickLine={false} axisLine={false} fontSize={9} width={38} domain={["auto", "auto"]} />
+   230→                    <ChartTooltip />
+   231→                    <Line type="monotone" dataKey="v" name={`${c.label} (${c.unit})`} stroke={c.color} strokeWidth={1.8} dot={false} />
+   232→                  </LineChart>
+   233→                </ResponsiveContainer>
+   234→              </div>
+   235→            </Panel>
+   236→          );
+   237→        })}
+   238→      </div>
+   239→    </div>
+   240→  );
+   241→}
+   242→
+   243→// -------------------------------------------------------------- Mud & pressure
+   244→
+   245→export function MudPressureTab({ data }: { data: WiPayload }) {
+   246→  const pressureRows = React.useMemo(
+   247→    () => data.pressureData.map((p) => ({ md: Math.round(p.mdM), pore: p.porePpg, frac: p.fracPpg })),
+   248→    [data.pressureData],
+   249→  );
+   250→  return (
+   251→    <div className="grid xl:grid-cols-5 gap-4">
+   252→      <Panel title="Mud Program Records" subtitle="per-interval fluid system properties" className="xl:col-span-3">
+   253→        <div className="overflow-x-auto max-h-[340px] overflow-y-auto scrollbar-thin -mx-1">
+   254→          <table className="w-full text-left text-xs" aria-label="Mud records">
+   255→            <thead className="sticky top-0 glass-strong z-10">
+   256→              <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+   257→                <th className="py-2 px-2 whitespace-nowrap">Interval (m)</th>
+   258→                <th className="py-2 px-2">System</th>
+   259→                <th className="py-2 px-2 text-right">MW (ppg)</th>
+   260→                <th className="py-2 px-2 text-right">PV (cP)</th>
+   261→                <th className="py-2 px-2 text-right">YP</th>
+   262→                <th className="py-2 px-2 text-right">FL (cc)</th>
+   263→              </tr>
+   264→            </thead>
+   265→            <tbody>
+   266→              {data.mudRecords.map((m, i) => (
+   267→                <tr key={`${m.mdFromM}-${i}`} className="border-t border-border/40 hover:bg-secondary/40 transition-colors">
+   268→                  <td className="py-2 px-2 mono-num whitespace-nowrap">{fmtNum(m.mdFromM)} – {fmtNum(m.mdToM)}</td>
+   269→                  <td className="py-2 px-2"><Badge variant="secondary" className="text-[9.5px] font-normal">{m.system}</Badge></td>
+   270→                  <td className="py-2 px-2 text-right mono-num">{m.weightPpg.toFixed(1)}</td>
+   271→                  <td className="py-2 px-2 text-right mono-num">{m.pvCp ?? "—"}</td>
+   272→                  <td className="py-2 px-2 text-right mono-num">{m.ypLb100ft2 ?? "—"}</td>
+   273→                  <td className="py-2 px-2 text-right mono-num">{m.fluidLossCc ?? "—"}</td>
+   274→                </tr>
+   275→              ))}
+   276→              {data.mudRecords.length === 0 && (
+   277→                <tr><td colSpan={6} className="py-6 text-center text-muted-foreground">No mud records.</td></tr>
+   278→              )}
+   279→            </tbody>
+   280→          </table>
+   281→        </div>
+   282→      </Panel>
+   283→
+   284→      <Panel title="Pore vs Fracture Pressure" subtitle="ppg equivalent density vs MD" className="xl:col-span-2">
+   285→        {pressureRows.length === 0 ? (
+   286→          <StateBlock kind="empty" title="No pressure points" message="No PPFG tests indexed." />
+   287→        ) : (
+   288→          <>
+   289→            <div className="h-[280px]" role="img" aria-label="Pore and fracture pressure chart">
+   290→              <ResponsiveContainer width="100%" height="100%">
+   291→                <LineChart data={pressureRows} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}>
+   292→                  <CartesianGrid strokeDasharray="3 3" stroke="oklch(1 0 0 / 8%)" />
+   293→                  <XAxis dataKey="md" tickLine={false} axisLine={false} fontSize={9} tickFormatter={(v: number) => `${Math.round(v / 1000)}k`} />
+   294→                  <YAxis tickLine={false} axisLine={false} fontSize={9} width={32} />
+   295→                  <ChartTooltip />
+   296→                  <Legend wrapperStyle={{ fontSize: 10 }} />
+   297→                  <Line type="monotone" dataKey="pore" name="Pore ppg" stroke={CHART_COLORS[3]} strokeWidth={2} dot={false} />
+   298→                  <Line type="monotone" dataKey="frac" name="Frac ppg" stroke={CHART_COLORS[0]} strokeWidth={2} strokeDasharray="5 4" dot={false} />
+   299→                </LineChart>
+   300→              </ResponsiveContainer>
+   301→            </div>
+   302→            <p className="text-[10px] text-muted-foreground mt-1 flex items-center gap-1.5">
+   303→              <Gauge className="h-3 w-3 shrink-0" /> Narrow pore–frac windows flag hazards for mud-weight design
+   304→            </p>
+   305→          </>
+   306→        )}
+   307→      </Panel>
+   308→    </div>
+   309→  );
+   310→}
+   311→
+   312→// -------------------------------------------------------------- Casing & bits
+   313→
+   314→export function CasingBitsTab({ data }: { data: WiPayload }) {
+   315→  return (
+   316→    <div className="space-y-4">
+   317→      <Panel title="Casing Program" subtitle="set depths, grades and cement tops">
+   318→        <div className="overflow-x-auto scrollbar-thin -mx-1">
+   319→          <table className="w-full text-left text-xs" aria-label="Casing sections">
+   320→            <thead>
+   321→              <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+   322→                <th className="py-2 px-2 text-right">Size (in)</th>
+   323→                <th className="py-2 px-2">Weight</th>
+   324→                <th className="py-2 px-2">Grade</th>
+   325→                <th className="py-2 px-2 text-right">Shoe MD</th>
+   326→                <th className="py-2 px-2 text-right">Shoe TVD</th>
+   327→                <th className="py-2 px-2 text-right">Cement Top</th>
+   328→              </tr>
+   329→            </thead>
+   330→            <tbody>
+   331→              {data.casing.map((c, i) => (
+   332→                <tr key={`${c.shoeMdM}-${i}`} className="border-t border-border/40 hover:bg-secondary/40 transition-colors">
+   333→                  <td className="py-2 px-2 text-right mono-num">{c.sizeIn.toFixed(2)}</td>
+   334→                  <td className="py-2 px-2 mono-num">{c.weightLbFt}</td>
+   335→                  <td className="py-2 px-2"><Badge variant="secondary" className="text-[9.5px] font-normal">{c.grade}</Badge></td>
+   336→                  <td className="py-2 px-2 text-right mono-num">{fmtNum(c.shoeMdM)} m</td>
+   337→                  <td className="py-2 px-2 text-right mono-num">{fmtNum(c.shoeTvdM)} m</td>
+   338→                  <td className="py-2 px-2 text-right mono-num">{c.cementTopM != null ? `${fmtNum(c.cementTopM)} m` : "—"}</td>
+   339→                </tr>
+   340→              ))}
+   341→              {data.casing.length === 0 && (
+   342→                <tr><td colSpan={6} className="py-6 text-center text-muted-foreground">No casing program on file.</td></tr>
+   343→              )}
+   344→            </tbody>
+   345→          </table>
+   346→        </div>
+   347→      </Panel>
+   348→
+   349→      <Panel title="Bit Runs" subtitle="performance per run — footage and penetration rate">
+   350→        <div className="overflow-x-auto scrollbar-thin -mx-1">
+   351→          <table className="w-full text-left text-xs" aria-label="Bit runs">
+   352→            <thead>
+   353→              <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+   354→                <th className="py-2 px-2">#</th>
+   355→                <th className="py-2 px-2">Type</th>
+   356→                <th className="py-2 px-2 text-right">Size (in)</th>
+   357→                <th className="py-2 px-2 whitespace-nowrap">Interval (m)</th>
+   358→                <th className="py-2 px-2 text-right">Footage</th>
+   359→                <th className="py-2 px-2 text-right">Avg ROP</th>
+   360→                <th className="py-2 px-2">Dull</th>
+   361→              </tr>
+   362→            </thead>
+   363→            <tbody>
+   364→              {data.bits.map((b) => (
+   365→                <tr key={b.number} className="border-t border-border/40 hover:bg-secondary/40 transition-colors">
+   366→                  <td className="py-2 px-2 mono-num font-semibold">{b.number}</td>
+   367→                  <td className="py-2 px-2"><Badge variant="secondary" className="text-[9.5px] font-normal">{b.type.replace(/_/g, " ")}</Badge></td>
+   368→                  <td className="py-2 px-2 text-right mono-num">{b.sizeIn.toFixed(2)}</td>
+   369→                  <td className="py-2 px-2 mono-num whitespace-nowrap">{fmtNum(b.mdInM)} – {fmtNum(b.mdOutM)}</td>
+   370→                  <td className="py-2 px-2 text-right mono-num">{fmtNum(b.footageM)} m</td>
+   371→                  <td className="py-2 px-2 text-right mono-num">{b.avgRopMph?.toFixed(1) ?? "—"} m/h</td>
+   372→                  <td className="py-2 px-2 text-muted-foreground">{b.dullGrade ?? "—"}</td>
+   373→                </tr>
+   374→              ))}
+   375→              {data.bits.length === 0 && (
+   376→                <tr><td colSpan={7} className="py-6 text-center text-muted-foreground">No bit records.</td></tr>
+   377→              )}
+   378→            </tbody>
+   379→          </table>
+   380→        </div>
+   381→      </Panel>
+   382→    </div>
+   383→  );
+   384→}
+   385→
+   386→// -------------------------------------------------------------------- Events
+   387→
+   388→export function EventsTab({ data }: { data: WiPayload }) {
+   389→  const [filter, setFilter] = React.useState("ALL");
+   390→  const types = React.useMemo(() => Array.from(new Set(data.events.map((e) => e.eventType))), [data.events]);
+   391→  const shown = React.useMemo(
+   392→    () => (filter === "ALL" ? data.events : data.events.filter((e) => e.eventType === filter)),
+   393→    [data.events, filter],
+   394→  );
+   395→
+   396→  return (
+   397→    <Panel
+   398→      title={`Event Timeline — ${shown.length} incident${shown.length === 1 ? "" : "s"}`}
+   399→      subtitle="sorted by measured depth"
+   400→      actions={
+   401→        <Select value={filter} onValueChange={setFilter}>
+   402→          <SelectTrigger className="w-[190px] h-8 text-xs" aria-label="Filter events by type">
+   403→            <SelectValue placeholder="All types" />
+   404→          </SelectTrigger>
+   405→          <SelectContent>
+   406→            <SelectItem value="ALL">All event types</SelectItem>
+   407→            {types.map((t) => (
+   408→              <SelectItem key={t} value={t}>{EVENT_LABELS[t] ?? t}</SelectItem>
+   409→            ))}
+   410→          </SelectContent>
+   411→        </Select>
+   412→      }
+   413→    >
+   414→      {shown.length === 0 ? (
+   415→        <StateBlock kind="empty" title="Nothing matches this filter" message="Try another event type." />
+   416→      ) : (
+   417→        <ol className="relative ml-2.5 border-l border-border/70 space-y-4 pr-1 max-h-[520px] overflow-y-auto scrollbar-thin">
+   418→          {shown.map((e) => (
+   419→            <li key={e.id} className="relative pl-5">
+   420→              <span
+   421→                className="absolute -left-[6.5px] top-1.5 h-3 w-3 rounded-full border-2 border-background shadow"
+   422→                style={{ background: riskColor(e.severity) }}
+   423→                aria-hidden
+   424→              />
+   425→              <div className="rounded-lg border border-border/60 bg-secondary/25 p-3">
+   426→                <div className="flex flex-wrap items-center gap-2">
+   427→                  <RiskChip level={e.severity} />
+   428→                  <Badge variant="secondary" className="text-[9.5px] font-normal">{EVENT_LABELS[e.eventType] ?? e.eventType}</Badge>
+   429→                  <span className="mono-num text-[10px] text-muted-foreground">@ {fmtNum(e.depthMdM)} m MD</span>
+   430→                  {eventFormationName(e) && <span className="text-[10px] text-muted-foreground">· {eventFormationName(e)}</span>}
+   431→                  <span className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground"><Clock3 className="h-3 w-3" />{fmtHours(e.durationHr)}</span>
+   432→                </div>
+   433→                <p className="text-xs mt-2 leading-relaxed">{e.description}</p>
+   434→                {(e.rootCause || e.resolution) && (
+   435→                  <div className="mt-2 space-y-1 text-[11px]">
+   436→                    {e.rootCause && (
+   437→                      <p className="flex gap-1.5"><strong className="shrink-0 text-muted-foreground">Root cause:</strong><span className="text-foreground/80">{e.rootCause}</span></p>
+   438→                    )}
+   439→                    {e.resolution && (
+   440→                      <p className="flex gap-1.5"><strong className="shrink-0 text-muted-foreground">Resolution:</strong><span className="text-foreground/80">{e.resolution}</span></p>
+   441→                    )}
+   442→                  </div>
+   443→                )}
+   444→                <p className="mt-1.5 text-[9.5px] text-muted-foreground/70 mono-num">
+   445→                  {fmtDate(e.dateOccurred)}
+   446→                  {e.costImpactUsd != null ? ` · est. cost $${fmtNum(e.costImpactUsd)}` : ""}
+   447→                </p>
+   448→              </div>
+   449→            </li>
+   450→          ))}
+   451→        </ol>
+   452→      )}
+   453→    </Panel>
+   454→  );
+   455→}
+   456→
+   457→// ----------------------------------------------------------------------- NPT
+   458→
+   459→export function NptTab({ data }: { data: WiPayload }) {
+   460→  const groups = React.useMemo(() => {
+   461→    const map = new Map<string, number>();
+   462→    for (const n of data.nptEvents) map.set(n.category, (map.get(n.category) ?? 0) + n.hoursLost);
+   463→    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+   464→  }, [data.nptEvents]);
+   465→  const maxHours = groups.length > 0 ? groups[0][1] : 0;
+   466→
+   467→  if (data.nptEvents.length === 0) {
+   468→    return <StateBlock kind="empty" title="Zero NPT recorded" message="This well reported no non-productive time." />;
+   469→  }
+   470→
+   471→  return (
+   472→    <div className="space-y-4">
+   473→      <Panel title={`NPT by Category — total ${fmtHours(data.profile.totals.nptHours)}`} subtitle="hours lost grouped by failure class">
+   474→        <div className="space-y-2.5 max-h-[240px] overflow-y-auto scrollbar-thin pr-0.5">
+   475→          {groups.map(([cat, hours]) => (
+   476→            <div key={cat}>
+   477→              <div className="flex items-center justify-between text-[11px] mb-1">
+   478→                <span className="font-medium">{NPT_LABELS[cat] ?? cat}</span>
+   479→                <span className="mono-num text-muted-foreground">{fmtHours(hours)}</span>
+   480→              </div>
+   481→              <div className="h-2 rounded-full bg-secondary overflow-hidden">
+   482→                <div
+   483→                  className="h-full rounded-full bg-gradient-to-r from-cyan-500/70 to-cyan-300"
+   484→                  style={{ width: `${maxHours > 0 ? Math.max(3, Math.round((hours / maxHours) * 100)) : 3}%` }}
+   485→                />
+   486→              </div>
+   487→            </div>
+   488→          ))}
+   489→        </div>
+   490→      </Panel>
+   491→
+   492→      <Panel title="NPT Event Log" subtitle={`${data.nptEvents.length} entries ordered by depth`}>
+   493→        <div className="overflow-x-auto max-h-[360px] overflow-y-auto scrollbar-thin -mx-1">
+   494→          <table className="w-full text-left text-xs" aria-label="NPT events">
+   495→            <thead className="sticky top-0 glass-strong z-10">
+   496→              <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+   497→                <th className="py-2 px-2">Category</th>
+   498→                <th className="py-2 px-2">Cause</th>
+   499→                <th className="py-2 px-2 text-right">Depth</th>
+   500→                <th className="py-2 px-2 text-right">Lost</th>
+   501→                <th className="py-2 px-2">Description</th>
+   502→                <th className="py-2 px-2">Date</th>
+   503→              </tr>
+   504→            </thead>
+   505→            <tbody>
+   506→              {[...data.nptEvents].sort((a, b) => a.depthMdM - b.depthMdM).map((n) => (
+   507→                <tr key={n.id} className="border-t border-border/40 hover:bg-secondary/40 transition-colors align-top">
+   508→                  <td className="py-2 px-2 whitespace-nowrap"><Badge variant="secondary" className="text-[9.5px] font-normal">{NPT_LABELS[n.category] ?? n.category}</Badge></td>
+   509→                  <td className="py-2 px-2 mono-num">{n.causeCode ?? "—"}</td>
+   510→                  <td className="py-2 px-2 text-right mono-num">{fmtNum(n.depthMdM)} m</td>
+   511→                  <td className="py-2 px-2 text-right mono-num whitespace-nowrap">{n.hoursLost.toFixed(1)} h</td>
+   512→                  <td className="py-2 px-2 max-w-[280px]"><span className="line-clamp-2 text-[11px] text-foreground/85">{n.description}</span></td>
+   513→                  <td className="py-2 px-2 mono-num whitespace-nowrap text-muted-foreground">{fmtDate(n.dateOccurred)}</td>
+   514→                </tr>
+   515→              ))}
+   516→            </tbody>
+   517→          </table>
+   518→        </div>
+   519→      </Panel>
+   520→    </div>
+   521→  );
+   522→}
+   523→
+   524→// ----------------------------------------------------------------- Documents
+   525→
+   526→export function DocumentsTab({ data }: { data: WiPayload }) {
+   527→  if (data.documents.length === 0) {
+   528→    return <StateBlock kind="empty" title="No documents linked" message="Upload well files under Data Management to enrich this profile." />;
+   529→  }
+   530→  return (
+   531→    <Panel title={`Linked Documents — ${data.documents.length}`} subtitle="open any artifact inside Data Management">
+   532→      <div className="overflow-x-auto scrollbar-thin -mx-1">
+   533→        <table className="w-full text-left text-xs" aria-label="Well documents">
+   534→          <thead>
+   535→            <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
+   536→              <th className="py-2 px-2">File</th>
+   537→              <th className="py-2 px-2">Type</th>
+   538→              <th className="py-2 px-2">Status</th>
+   539→              <th className="py-2 px-2">Review</th>
+   540→              <th className="py-2 px-2 text-right">Pages</th>
+   541→              <th className="py-2 px-2 text-right">Uploaded</th>
+   542→              <th className="py-2 px-2" />
+   543→            </tr>
+   544→          </thead>
+   545→          <tbody>
+   546→            {data.documents.map((d) => (
+   547→              <tr key={d.id} className="border-t border-border/40 hover:bg-secondary/40 transition-colors">
+   548→                <td className="py-2 px-2 max-w-[240px]"><span className="block truncate font-medium" title={d.filename}>{d.filename}</span></td>
+   549→                <td className="py-2 px-2"><Badge variant="secondary" className="text-[9.5px] font-normal">{d.docType.replace(/_/g, " ")}</Badge></td>
+   550→                <td className="py-2 px-2"><span className="inline-flex items-center gap-1.5 whitespace-nowrap"><CircleDot className="h-3 w-3 shrink-0" style={{ color: d.status === "COMPLETE" ? "#34d399" : "#fbbf24" }} />{d.status}</span></td>
+   551→                <td className="py-2 px-2 text-muted-foreground">{d.reviewState}</td>
+   552→                <td className="py-2 px-2 text-right mono-num">{d.pageCount ?? "—"}</td>
+   553→                <td className="py-2 px-2 text-right mono-num text-muted-foreground">{fmtDate(d.createdAt)}</td>
+   554→                <td className="py-2 px-2 text-right">
+   555→                  <Button variant="ghost" size="sm" className="h-7 text-[11px] gap-1" onClick={() => navigateTo(`/app/data-management?doc=${d.id}`)}>
+   556→                    Open <ArrowRight className="h-3 w-3" />
+   557→                  </Button>
+   558→                </td>
+   559→              </tr>
+   560→            ))}
+   561→          </tbody>
+   562→        </table>
+   563→      </div>
+   564→    </Panel>
+   565→  );
+   566→}
+   567→
+   568→// ------------------------------------------------------------------- Lessons
+   569→
+   570→export function LessonsTab({ data }: { data: WiPayload }) {
+   571→  if (data.lessons.length === 0) {
+   572→    return <StateBlock kind="empty" title="No curated lessons cite this well" message="Lessons surface once knowledge-base entries reference it." />;
+   573→  }
+   574→  return (
+   575→    <div className="space-y-3">
+   576→      <p className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+   577→        <BookOpenCheck className="h-3.5 w-3.5 text-emerald-300" />
+   578→        Curated corporate lessons evidenced, in part or fully, by {data.profile.code}
+   579→      </p>
+   580→      {data.lessons.map((l) => {
+   581→        const evidence = parseJsonArray(l.evidenceWellCodes);
+   582→        return (
+   583→          <Panel
+   584→            key={l.id}
+   585→            title={l.title}
+   586→            subtitle={[l.category, l.fieldCode, l.formationName, l.depthFromM != null ? `${fmtNum(l.depthFromM)}–${fmtNum(l.depthToM ?? 0)} m` : null].filter(Boolean).join(" · ")}
+   587→            actions={<AILabel kind="HISTORICAL_DATA" />}
+   588→          >
+   589→            <div className="space-y-2.5 text-xs leading-relaxed">
+   590→              <p><strong className="text-muted-foreground">Observation:</strong> {l.observation}</p>
+   591→              <p><strong className="text-emerald-300/90">Lesson:</strong> {l.lessonText}</p>
+   592→              <p><strong className="text-cyan-300/90">Historical response:</strong> {l.historicalResponse}</p>
+   593→              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+   594→                <Badge variant="secondary" className="text-[9.5px] font-normal">
+   595→                  <FileStack className="h-2.5 w-2.5 mr-1 opacity-70" />{Math.max(l.evidenceCount, evidence.length)} evidence wells
+   596→                </Badge>
+   597→                {evidence.slice(0, 6).map((code) => (
+   598→                  <button
+   599→                    key={code}
+   600→                    type="button"
+   601→                    onClick={() => navigateTo(`/app/well-intelligence?well=${code}`)}
+   602→                    className="mono-num text-[9.5px] rounded border border-border/70 px-1.5 py-0.5 hover:border-primary/40 hover:text-primary transition-colors focus-visible:outline-none"
+   603→                  >
+   604→                    {code}
+   605→                  </button>
+   606→                ))}
+   607→                <span className="ml-auto text-[9.5px] text-muted-foreground">confidence {l.confidence}%</span>
+   608→              </div>
+   609→            </div>
+   610→          </Panel>
+   611→        );
+   612→      })}
+   613→    </div>
+   614→  );
+   615→}
+   616→
+   617→// ---------------------------------------------------------------------- Risk
+   618→
+   619→interface HistGroup {
+   620→  eventType: string;
+   621→  count: number;
+   622→  worst: string;
+   623→  minDepth: number;
+   624→  maxDepth: number;
+   625→  totalDurationHr: number;
+   626→}
+   627→
+   628→export function RiskTab({ data }: { data: WiPayload }) {
+   629→  const planned = data.profile.isPlanned;
+   630→  const [preds, setPreds] = React.useState<RisksResponse | null>(null);
+   631→  const [loading, setLoading] = React.useState(false);
+   632→  const [error, setError] = React.useState<string | null>(null);
+   633→
+   634→  const histGroups = React.useMemo<HistGroup[]>(() => {
+   635→    const map = new Map<string, { sevs: string[]; count: number; minD: number; maxD: number; dur: number }>();
+   636→    for (const e of data.events) {
+   637→      const g = map.get(e.eventType) ?? { sevs: [], count: 0, minD: Infinity, maxD: -Infinity, dur: 0 };
+   638→      g.count += 1;
+   639→      g.sevs.push(e.severity);
+   640→      g.minD = Math.min(g.minD, e.depthMdM);
+   641→      g.maxD = Math.max(g.maxD, e.depthMdM);
+   642→      g.dur += e.durationHr;
+   643→      map.set(e.eventType, g);
+   644→    }
+   645→    return Array.from(map.entries())
+   646→      .map(([eventType, g]) => ({ eventType, count: g.count, worst: worstSeverity(g.sevs), minDepth: g.minD, maxDepth: g.maxD, totalDurationHr: g.dur }))
+   647→      .sort((a, b) => b.count - a.count);
+   648→  }, [data.events]);
+   649→
+   650→  const loadPredictions = React.useCallback(async () => {
+   651→    setLoading(true);
+   652→    setError(null);
+   653→    try {
+   654→      const res = await api.get<RisksResponse>(`/api/risks?plannedWellCode=${encodeURIComponent(data.profile.code)}`);
+   655→      setPreds(res);
+   656→    } catch (err) {
+   657→      setError(err instanceof Error ? err.message : "Failed to load predictions.");
+   658→    } finally {
+   659→      setLoading(false);
+   660→    }
+   661→  }, [data.profile.code]);
+   662→
+   663→  React.useEffect(() => {
+   664→    setPreds(null);
+   665→    setError(null);
+   666→    if (planned) void loadPredictions();
+   667→  }, [planned, loadPredictions]);
+   668→
+   669→  // ---- planned well: engine predictions
+   670→  if (planned) {
+   671→    if (loading && !preds) return <StateBlock kind="loading" title="Computing risk predictions…" />;
+   672→    if (error && !preds) {
+   673→      return (
+   674→        <StateBlock
+   675→          kind="error" title="Prediction engine failed" message={error}
+   676→          action={<Button variant="outline" size="sm" onClick={() => void loadPredictions()}><RefreshCw className="h-3.5 w-3.5 mr-1" />Retry</Button>}
+   677→        />
+   678→      );
+   679→    }
+   680→    const list = preds?.predictions ?? [];
+   681→    return (
+   682→      <div className="space-y-4">
+   683→        <Panel title={`AI Risk Predictions — ${preds?.plannedWellCode ?? data.profile.code}`} subtitle="multi-factor engine outputs ranked by probability" actions={<AILabel kind="PREDICTION" />}>
+   684→          {list.length === 0 ? (
+   685→            <StateBlock kind="empty" title="No predictions stored yet" message="Trigger a prediction run from Risk Intelligence." />
+   686→          ) : (
+   687→            <div className="grid md:grid-cols-2 gap-3">
+   688→              {list.map((p) => (
+   689→                <div key={p.id} className="rounded-lg border border-border/60 bg-secondary/25 p-3.5 space-y-2.5">
+   690→                  <div className="flex items-center gap-2">
+   691→                    <ShieldAlert className="h-4 w-4 shrink-0" style={{ color: riskColor(p.severity) }} />
+   692→                    <p className="text-sm font-semibold truncate">{EVENT_LABELS[p.riskType] ?? p.riskType.replace(/_/g, " ")}</p>
+   693→                    <RiskChip level={p.severity} className="ml-auto shrink-0" />
+   694→                  </div>
+   695→                  <div>
+   696→                    <div className="flex justify-between text-[11px] mb-1">
+   697→                      <span className="mono-num font-bold text-gradient-cyan">{Math.round(p.probability * 100)}%</span>
+   698→                      <span className="text-muted-foreground">confidence {Math.round(p.confidence * 100)}%</span>
+   699→                    </div>
+   700→                    <div className="h-1.5 rounded-full bg-secondary overflow-hidden">
+   701→                      <div className="h-full rounded-full" style={{ width: `${Math.round(p.probability * 100)}%`, background: riskColor(p.severity) }} />
+   702→                    </div>
+   703→                  </div>
+   704→                  <p className="text-[10px] text-muted-foreground mono-num">window {fmtNum(p.depthFromM)}–{fmtNum(p.depthToM)} m MD</p>
+   705→                  <div className="space-y-1.5">
+   706→                    {p.factors.map((f) => (
+   707→                      <div key={f.name}>
+   708→                        <div className="flex justify-between text-[10px]"><span>{f.name}</span><span className="mono-num text-muted-foreground">{Math.round(f.weightPct)}%</span></div>
+   709→                        <div className="h-1 rounded-full bg-secondary overflow-hidden">
+   710→                          <div className="h-full rounded-full bg-cyan-400/70" style={{ width: `${Math.min(100, Math.round(f.weightPct))}%` }} />
+   711→                        </div>
+   712→                        <p className="text-[9.5px] text-muted-foreground mt-0.5 leading-snug">{f.detail}</p>
+   713→                      </div>
+   714→                    ))}
+   715→                  </div>
+   716→                  {p.evidenceWells.length > 0 && (
+   717→                    <div className="flex flex-wrap gap-1">
+   718→                      {p.evidenceWells.slice(0, 6).map((w) => (
+   719→                        <Badge key={w} variant="secondary" className="text-[9px] font-mono font-normal">{w}</Badge>
+   720→                      ))}
+   721→                    </div>
+   722→                  )}
+   723→                  <p className="text-[11px] rounded-md border border-cyan-400/20 bg-cyan-400/5 px-2 py-1.5 text-foreground/85 flex gap-1.5 leading-relaxed">
+   724→                    <Sparkles className="h-3 w-3 mt-0.5 shrink-0 text-cyan-300" /><span>{p.recommendation}</span>
+   725→                  </p>
+   726→                </div>
+   727→              ))}
+   728→            </div>
+   729→          )}
+   730→        </Panel>
+   731→        <DisclaimerNote>{preds?.disclaimer || AI_DISCLAIMER}</DisclaimerNote>
+   732→      </div>
+   733→    );
+   734→  }
+   735→
+   736→  // ---- drilled well: explainable historical self-summary + note about scope
+   737→  return (
+   738→    <div className="space-y-4">
+   739→      <Panel title={`Historical Event Summary — ${data.profile.code}`} subtitle="aggregated client-side from this well's own drilling events" actions={<AILabel kind="HISTORICAL_DATA" />}>
+   740→        {histGroups.length === 0 ? (
+   741→          <StateBlock kind="empty" title="No events to summarize" message="This drilled well recorded zero incidents." />
+   742→        ) : (
+   743→          <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5">
+   744→            {histGroups.map((g) => (
+   745→              <div key={g.eventType} className="rounded-lg border border-border/60 bg-secondary/25 p-3 space-y-1.5">
+   746→                <div className="flex items-center gap-2">
+   747→                  <RiskChip level={g.worst} />
+   748→                  <p className="text-xs font-semibold truncate">{EVENT_LABELS[g.eventType] ?? g.eventType}</p>
+   749→                  <span className="ml-auto mono-num text-sm font-bold text-gradient-cyan">{g.count}</span>
+   750→                </div>
+   751→                <p className="text-[10px] text-muted-foreground mono-num">
+   752→                  {fmtNum(g.minDepth)}–{fmtNum(g.maxDepth)} m · cumulative {fmtHours(g.totalDurationHr)}
+   753→                </p>
+   754→                <div className="h-1 rounded-full bg-secondary overflow-hidden">
+   755→                  <div className="h-full rounded-full bg-cyan-400/70" style={{ width: `${Math.round((g.count / histGroups[0].count) * 100)}%` }} />
+   756→                </div>
+   757→              </div>
+   758→            ))}
+   759→          </div>
+   760→        )}
+   761→      </Panel>
+   762→      <div className="rounded-xl border border-dashed border-amber-400/40 bg-amber-400/5 px-4 py-3 text-[11px] text-foreground/80 leading-relaxed flex gap-2">
+   763→        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300 mt-0.5" aria-hidden />
+   764→        <span>
+   765→          AI risk predictions apply to <strong>planned wells only</strong> (e.g., W-501). {data.profile.code} is a drilled well, so this tab shows an explainable historical aggregation of its own events instead. Forward-looking forecasts for it would be speculative — open the Offset Finder around its location to plan the next sibling well.
+   766→        </span>
+   767→      </div>
+   768→      <DisclaimerNote>{AI_DISCLAIMER}</DisclaimerNote>
+   769→    </div>
+   770→  );
+   771→}
+   772→
+   773→function DisclaimerNote({ children }: { children: React.ReactNode }) {
+   774→  return (
+   775→    <div className="rounded-xl border border-dashed border-border/60 px-4 py-3 text-[10px] text-muted-foreground leading-relaxed">
+   776→      {DEMO_DATA_NOTICE} {children}
+   777→    </div>
+   778→  );
+   779→}
+   780→

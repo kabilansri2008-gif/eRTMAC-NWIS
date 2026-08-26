@@ -1,0 +1,479 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ AUTH / USERS ============
+
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String
+  passwordHash   String
+  role           String    @default("VIEWER") // ADMIN | DRILLING_ENGINEER | GEOLOGIST | VIEWER
+  status         String    @default("ACTIVE") // ACTIVE | SUSPENDED
+  organization   String    @default("eRTMAC Energy")
+  jobTitle       String?
+  preferencesJson String   @default("{}") // units, notifications, ai prefs, theme
+  resetToken     String?
+  resetTokenExp  DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userEmail String
+  userName  String
+  role      String
+  action    String
+  resource  String
+  details   String?
+  ip        String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action])
+}
+
+// ============ GEO / WELLS ============
+
+model Field {
+  id          String  @id @default(cuid())
+  code        String  @unique // FIELD_ALPHA ...
+  name        String  @unique // Field Alpha
+  country     String  @default("Demo Region")
+  basin       String  @default("Synthetic Basin")
+  operator    String  @default("eRTMAC Energy")
+  centerLat   Float
+  centerLng   Float
+  areaKm2     Float   @default(400)
+  description String?
+
+  wells Well[]
+
+  @@index([name])
+}
+
+model Formation {
+  id            String @id @default(cuid())
+  name          String @unique
+  lithology     String
+  typicalTopM   Float
+  typicalBottomM Float
+  description   String?
+  colorHex      String @default("#22d3ee")
+
+  wellFormations WellFormation[]
+  drillingEvents DrillingEvent[]
+  nptEvents      NptEvent[]
+}
+
+model Well {
+  id              String   @id @default(cuid())
+  code            String   @unique // W-101
+  name            String
+  fieldId         String
+  type            String   // EXPLORATION | DEVELOPMENT | APPRAISAL | INJECTION | PLANNED
+  status          String   // DRILLED | PLANNED | DRILLING | SUSPENDED
+  latitude        Float
+  longitude       Float
+  spudDate        DateTime?
+  completionDate  DateTime?
+  tdM             Float // total depth (m MD)
+  operator        String   @default("eRTMAC Energy")
+  rigName         String?
+  year            Int
+  deviationType   String   @default("VERTICAL") // VERTICAL | J | S | HORIZONTAL
+  riskScore       Float    @default(0)
+  riskLevel       String   @default("LOW") // LOW | MEDIUM | HIGH | CRITICAL
+  isPlanned       Boolean  @default(false)
+  plannedDepthM   Float?
+  plannedFormation String?
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  field        Field             @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  trajectory   TrajectoryPoint[]
+  formations   WellFormation[]
+  samples      ParameterSample[]
+  mudRecords   MudRecord[]
+  pressureData PressurePoint[]
+  casing       CasingSection[]
+  bits         BitRun[]
+  events       DrillingEvent[]
+  nptEvents    NptEvent[]
+  documents    DocumentMeta[]
+
+  @@index([fieldId])
+  @@index([code])
+  @@index([type])
+}
+
+model TrajectoryPoint {
+  id        String @id @default(cuid())
+  wellId    String
+  seq       Int
+  mdM       Float
+  tvdM      Float
+  inclDeg   Float
+  azimDeg   Float
+  nsOffsetM Float
+  ewOffsetM Float
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+model WellFormation {
+  id          String @id @default(cuid())
+  wellId      String
+  formationId String
+  topMdM      Float
+  bottomMdM   Float
+  avgRopMph   Float?
+  notes       String?
+
+  well      Well      @relation(fields: [wellId], references: [id], onDelete: Cascade)
+  formation Formation @relation(fields: [formationId], references: [id], onDelete: Cascade)
+
+  @@unique([wellId, formationId])
+  @@index([formationId])
+}
+
+// ============ DRILLING DATA SERIES ============
+
+model ParameterSample {
+  id           String @id @default(cuid())
+  wellId       String
+  mdM          Float
+  tvdM         Float
+  ropMph       Float?
+  wobKlb       Float?
+  rpm          Float?
+  torqueKlbFt  Float?
+  mudWeightPpg Float?
+  sppPsi       Float?
+  flowRateGpm  Float?
+  tempC        Float?
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+model MudRecord {
+  id          String  @id @default(cuid())
+  wellId      String
+  mdFromM     Float
+  mdToM       Float
+  system      String // WBM | OBM | SBM | Brine
+  weightPpg   Float
+  pvCp        Float?
+  ypLb100ft2  Float?
+  ph          Float?
+  fluidLossCc Float?
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+model PressurePoint {
+  id       String  @id @default(cuid())
+  wellId   String
+  mdM      Float
+  porePpg  Float
+  fracPpg  Float
+  tempDegC Float?
+  testType String // DST | XPT | LOT | FIT | MODEL
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+model CasingSection {
+  id         String  @id @default(cuid())
+  wellId     String
+  sizeIn     Float
+  weightLbFt String
+  grade      String
+  shoeMdM    Float
+  shoeTvdM   Float
+  cementTopM Float?
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+model BitRun {
+  id        String  @id @default(cuid())
+  wellId    String
+  number    Int
+  type      String // PDC | ROLLER_CONE | HYBRID | BI_CENTER
+  sizeIn    Float
+  mdInM     Float
+  mdOutM    Float
+  footageM  Float
+  avgRopMph Float
+  dullGrade String?
+
+  well Well @relation(fields: [wellId], references: [id], onDelete: Cascade)
+
+  @@index([wellId])
+}
+
+// ============ EVENTS ============
+
+model DrillingEvent {
+  id            String    @id @default(cuid())
+  wellId        String
+  formationId   String?
+  eventType     String // STUCK_PIPE | LOST_CIRCULATION | KICK | WELLBORE_INSTABILITY | HIGH_PRESSURE | HOLE_CLEANING | TORQUE_DRAG | DIFFERENTIAL_STUCK | EQUIPMENT_FAILURE | WAITING_ON_WEATHER | OTHER
+  severity      String // LOW | MEDIUM | HIGH | CRITICAL
+  depthMdM      Float
+  durationHr    Float
+  dateOccurred  DateTime
+  description   String
+  rootCause     String?
+  resolution    String?
+  costImpactUsd Float?
+
+  well      Well       @relation(fields: [wellId], references: [id], onDelete: Cascade)
+  formation Formation? @relation(fields: [formationId], references: [id], onDelete: SetNull)
+
+  @@index([wellId])
+  @@index([eventType])
+  @@index([depthMdM])
+}
+
+model NptEvent {
+  id           String    @id @default(cuid())
+  wellId       String
+  formationId  String?
+  category     String // STUCK_PIPE | LOST_CIRCULATION | EQUIPMENT | WAITING | FORMATION | CEMENTING | LOGGING | OTHER
+  causeCode    String?
+  depthMdM     Float
+  hoursLost    Float
+  dateOccurred DateTime
+  description  String
+
+  well      Well       @relation(fields: [wellId], references: [id], onDelete: Cascade)
+  formation Formation? @relation(fields: [formationId], references: [id], onDelete: SetNull)
+
+  @@index([wellId])
+  @@index([category])
+}
+
+model Lesson {
+  id                 String @id @default(cuid())
+  title              String
+  category           String
+  fieldCode          String?
+  formationName      String?
+  depthFromM         Float?
+  depthToM           Float?
+  observation        String
+  lessonText         String
+  historicalResponse String
+  evidenceWellCodes  String // JSON array of well codes
+  evidenceCount      Int    @default(1)
+  confidence         Int    @default(70) // 0-100
+  tags               String? // JSON array
+  createdAt          DateTime @default(now())
+
+  @@index([category])
+  @@index([formationName])
+}
+
+// ============ DOCUMENTS / KNOWLEDGE ============
+
+model DocumentMeta {
+  id            String    @id @default(cuid())
+  filename      String
+  originalName  String
+  mimeType      String
+  sizeBytes     Int
+  docType       String    @default("FINAL_REPORT") // FINAL_REPORT | DAILY_DRILLING | WELL_LOG | SURVEY | PORE_PRESSURE | COMPLETION | OTHER
+  status        String    @default("UPLOADED") // UPLOADED | PROCESSING | OCR | EXTRACTING | STRUCTURING | INDEXED | COMPLETE | FAILED
+  ocrApplied    Boolean   @default(false)
+  progress      Int       @default(0)
+  stagesLog     String    @default("[]")
+  extractedJson String?
+  reviewState   String    @default("PENDING") // PENDING | ACCEPTED | EDITED | REJECTED
+  qualityIssuesJson String? // JSON array
+  pageCount     Int?
+  error         String?
+  wellId        String?
+  uploadedById  String?
+  uploadedByName String  @default("system")
+  createdAt     DateTime  @default(now())
+  processedAt   DateTime?
+
+  well Well? @relation(fields: [wellId], references: [id], onDelete: SetNull)
+
+  chunks DocumentChunk[]
+
+  @@index([status])
+  @@index([wellId])
+}
+
+model DocumentChunk {
+  id          String  @id @default(cuid())
+  documentId  String?
+  documentLabel String
+  wellCode    String?
+  idx         Int
+  content     String
+  sourceLabel String // e.g. "W-103 · Final Report p.14"
+  depthRefM   Float?
+  eventType   String?
+  embedding   String? // JSON float array (local hashed BoW)
+  createdAt   DateTime @default(now())
+
+  document DocumentMeta? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([wellCode])
+  @@index([eventType])
+}
+
+// ============ RISK INTELLIGENCE ============
+
+model RiskZone {
+  id                String  @id @default(cuid())
+  fieldCode         String
+  formationName     String?
+  riskType          String
+  severity          String // LOW | MEDIUM | HIGH | CRITICAL
+  probability       Float // 0-1
+  confidence        Int // 0-100
+  depthFromM        Float
+  depthToM          Float
+  lat               Float?
+  lng               Float?
+  radiusM           Float?
+  evidenceWellCodes String // JSON array
+  evidenceCount     Int
+  description       String
+
+  @@index([fieldCode])
+  @@index([riskType])
+}
+
+model RiskPrediction {
+  id              String   @id @default(cuid())
+  plannedWellCode String
+  riskType        String
+  severity        String
+  probability     Float
+  confidence      Int
+  depthFromM      Float
+  depthToM        Float
+  factorsJson     String
+  evidenceJson    String
+  recommendation  String
+  updatedAt       DateTime @updatedAt
+
+  @@unique([plannedWellCode, riskType])
+  @@index([plannedWellCode])
+}
+
+model SimilarityCache {
+  id            String   @id @default(cuid())
+  targetCode    String
+  offsetCode    String
+  overall       Float
+  geo           Float
+  formation     Float
+  depth         Float
+  trajectory    Float
+  pressure      Float
+  drilling      Float
+  explanation   String
+  rank          Int
+  computedAt    DateTime @default(now())
+
+  @@unique([targetCode, offsetCode])
+  @@index([targetCode])
+}
+
+// ============ OPERATIONS ============
+
+model AlertItem {
+  id           String   @id @default(cuid())
+  type         String // RISK_APPROACHING | HIGH_RISK_PREDICTION | DATA_QUALITY | NEW_EVENT | CONFIDENCE_DROP | DOC_COMPLETE
+  priority     String // CRITICAL | HIGH | MEDIUM | LOW
+  title        String
+  message      String
+  wellCode     String?
+  metaJson     String?
+  isRead       Boolean  @default(false)
+  isDismissed  Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  @@index([isRead])
+  @@index([type])
+}
+
+model ReportDoc {
+  id                String   @id @default(cuid())
+  reportType        String // OFFSET_WELL | RISK_ASSESSMENT | WELL_COMPARISON | LESSONS_LEARNED | PRE_DRILLING_INTELLIGENCE
+  title             String
+  plannedWellCode   String?
+  wellCodesJson     String // JSON array
+  summary           String
+  sectionsJson      String
+  generatedBy       String
+  dataQualityNote   String?
+  confidence        Int      @default(80)
+  createdAt         DateTime @default(now())
+
+  @@index([reportType])
+}
+
+model ScenarioAnalysis {
+  id              String   @id @default(cuid())
+  name            String
+  inputParamsJson String
+  resultsJson     String
+  disclaimerText  String
+  createdBy       String
+  createdAt       DateTime @default(now())
+}
+
+model ModelVersion {
+  id             String   @id @default(cuid())
+  version        String   @unique // v1.3.0
+  modelName      String   @default("NWIS Offset Risk Engine")
+  trainedWells   Int
+  trainedEvents  Int
+  accuracy       Float
+  precisionVal   Float
+  recallVal      Float
+  f1             Float
+  falsePositives Int
+  falseNegatives Int
+  driftScore     Float
+  notes          String?
+  isActive       Boolean  @default(false)
+  releasedAt     DateTime @default(now())
+}
+
+model SystemConfig {
+  id            String   @id @default("singleton")
+  orgName       String   @default("eRTMAC Energy")
+  defaultUnits  String   @default("METRIC") // METRIC | IMPERIAL
+  featuresJson  String   @default("{}")
+  aiConfigJson  String   @default("{}")
+  updatedAt     DateTime @updatedAt
+}

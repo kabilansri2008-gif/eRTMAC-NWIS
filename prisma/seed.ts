@@ -1,0 +1,793 @@
+/**
+ * eRTMAC-NWIS synthetic dataset seeder.
+ * Deterministic PRNG-driven generation of 5 fields / 10 formations / 51 wells
+ * including engineered offset-similarity story around planned well W-501.
+ *
+ * Run: bun prisma/seed.ts
+ */
+import { PrismaClient } from "@prisma/client";
+import crypto from "crypto";
+
+const db = new PrismaClient();
+
+// ---------- deterministic RNG ----------
+function mulberry32(a: number) {
+  return function () {
+    let t = (a += 0x6d2b79f5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(20240521);
+const pick = <T>(arr: T[]): T => arr[Math.floor(rnd() * arr.length)];
+const range = (min: number, max: number) => min + rnd() * (max - min);
+const irange = (min: number, max: number) => Math.floor(range(min, max + 1));
+
+function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
+  return `${salt}:${hash}`;
+}
+
+// ---------- embedding (same algorithm as lib/engines/embeddings.ts) ----------
+const DIM = 96;
+function hashToken(tok: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < tok.length; i++) {
+    h ^= tok.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+const STOP = new Set(["the", "a", "an", "of", "in", "at", "on", "and", "or", "to", "was", "were", "is", "are", "for", "with", "by"]);
+function embedText(text: string): string {
+  const vec = new Array(DIM).fill(0);
+  const toks = text.toLowerCase().replace(/[^a-z0-9\s.\-]/g, " ").split(/\s+/).filter((t) => t.length > 1 && !STOP.has(t));
+  for (let i = 0; i < toks.length; i++) {
+    vec[hashToken(toks[i]) % DIM] += 1;
+    if (i > 0) vec[hashToken(toks[i - 1] + "_" + toks[i]) % DIM] += 0.6;
+  }
+  const norm = Math.sqrt(vec.reduce((s, v) => s + v * v, 0)) || 1;
+  return JSON.stringify(vec.map((v) => Math.round((v / norm) * 10000) / 10000));
+}
+
+// ---------- geo helper ----------
+const KM_PER_DEG_LAT = 111.32;
+function placeAt(centerLat: number, centerLng: number, km: number, bearingDeg: number): { lat: number; lng: number } {
+  const rad = (bearingDeg * Math.PI) / 180;
+  const dLat = (km * Math.cos(rad)) / KM_PER_DEG_LAT;
+  const dLng = (km * Math.sin(rad)) / (KM_PER_DEG_LAT * Math.cos((centerLat * Math.PI) / 180));
+  return { lat: +(centerLat + dLat).toFixed(6), lng: +(centerLng + dLng).toFixed(6) };
+}
+
+// ---------- stratigraphy ----------
+const FORMATIONS = [
+  { name: "Dammam Chalk", lithology: "Chalk", top: 0, bottom: 420, colorHex: "#94a3b8", desc: "Soft chalky limestone, fast ROP, risk of fluid losses" },
+  { name: "Hartha Shale", lithology: "Shale", top: 420, bottom: 1020, colorHex: "#a78bfa", desc: "Reactive shale section requiring inhibition control" },
+  { name: "Tayarat Carbonate", lithology: "Limestone", top: 1020, bottom: 1600, colorHex: "#38bdf8", desc: "Medium-hard carbonate, occasional vuggy porosity" },
+  { name: "Shuaiba Limestone", lithology: "Limestone", top: 1600, bottom: 2050, colorHex: "#22d3ee", desc: "Reservoir-quality carbonate, good ROP window" },
+  { name: "Nahr Umr Sandstone", lithology: "Sandstone", top: 2050, bottom: 2500, colorHex: "#facc15", desc: "Clean sandstone, moderate abrasiveness" },
+  { name: "Kurra Dolomite", lithology: "Dolomite", top: 2500, bottom: 2760, colorHex: "#34d399", desc: "Fractured dolomite, natural-loss streaks observed" },
+  { name: "Zubair Sandstone", lithology: "Sandstone", top: 2760, bottom: 3260, colorHex: "#f97316", desc: "Primary reservoir; reactive interbedded shale streaks — stuck-pipe history" },
+  { name: "Yamama Carbonate", lithology: "Limestone", top: 3260, bottom: 3640, colorHex: "#fb7185", desc: "Vuggy fractured carbonate, severe mud-loss zone near crest" },
+  { name: "Sargelu Marl", lithology: "Marl", top: 3640, bottom: 4000, colorHex: "#ef4444", desc: "Overpressured marl transition — abnormal pressure regime" },
+  { name: "Mishrif Limestone", lithology: "Limestone", top: 4000, bottom: 4450, colorHex: "#e879f9", desc: "Deep carbonate reservoir, tight upper section" },
+];
+
+// ---------- fields ----------
+const FIELDS = [
+  { code: "FIELD_ALPHA", name: "Field Alpha", country: "Demo Region", basin: "Synthetic Basin A", centerLat: 24.48, centerLng: 54.35, areaKm2: 420, desc: "Clastic-dominated producer with zubair reservoir development" },
+  { code: "FIELD_BETA", name: "Field Beta", country: "Demo Region", basin: "Synthetic Basin B", centerLat: 25.11, centerLng: 55.2, areaKm2: 510, desc: "Deep carbonate/high-pressure exploration fairway" },
+  { code: "FIELD_GAMMA", name: "Field Gamma", country: "Demo Region", basin: "Synthetic Basin C", centerLat: 23.95, centerLng: 53.62, areaKm2: 380, desc: "Shale-prone sequence with known instability windows" },
+  { code: "FIELD_DELTA", name: "Field Delta", country: "Demo Region", basin: "Synthetic Basin D", centerLat: 24.9, centerLng: 52.95, areaKm2: 300, desc: "Deviated development drilling; hole-cleaning sensitive" },
+  { code: "FIELD_OMEGA", name: "Field Omega", country: "Demo Region", basin: "Synthetic Basin E", centerLat: 24.7, centerLng: 55.75, areaKm2: 460, desc: "Long-reach horizontal campaign field" },
+];
+
+const PRIMARY_BY_FIELD: Record<string, string> = {
+  FIELD_ALPHA: "Zubair Sandstone",
+  FIELD_BETA: "Sargelu Marl",
+  FIELD_GAMMA: "Hartha Shale",
+  FIELD_DELTA: "Nahr Umr Sandstone",
+  FIELD_OMEGA: "Yamama Carbonate",
+};
+
+// engineered clusters ------------------------------------------------------
+const STUCK_WELLS = ["W-101", "W-103", "W-108", "W-110"];
+const EXTRA_STUCK = ["W-115"];
+const LC_SHALLOW = ["W-102", "W-106", "W-113"]; // Kurra Dolomite 2600-2860
+const LC_DEEP = ["W-104", "W-107", "W-112"]; // Yamama 3300-3500
+const UNSTABLE_GAMMA = ["W-121", "W-122", "W-123", "W-125", "W-127"];
+const HOLE_CLEAN_DELTA = ["W-131", "W-133", "W-134", "W-136", "W-138"];
+const TORQUE_OMEGA = ["W-141", "W-143", "W-146"];
+const DIFF_STUCK_OMEGA = ["W-142", "W-147", "W-149"];
+const HIGH_PRESSURE_BETA = ["W-116", "W-118", "W-119", "W-120"];
+
+const EVENT_TEXT: Record<string, (code: string, d: number) => { description: string; rootCause: string; resolution: string }> = {
+  STUCK_PIPE: (c, d) => ({
+    description: `${c}: Drill string stuck at ${Math.round(d)} m MD while making a connection — overpull ${irange(90, 220)} klbs above free rotating weight.`,
+    rootCause: "Reactive shale streak packing off annulus; insufficient hole cleaning at low circulation rate.",
+    resolution: pick([
+      "Jar activation freed string after 3.5 h backoff/deactivation cycle.",
+      "Circulation squeeze + stepped working of string freed after back-reaming pass.",
+      "Back-off required; fished with overshot over 2 days.",
+    ]),
+  }),
+  LOST_CIRCULATION: (c, d) => ({
+    description: `${c}: Partial-to-total returns lost at ${Math.round(d)} m MD — ${pick(["18 bbl/h", "42 bbl/h", "full losses"])} into ${pick(["open fractures", "vuggy streak", "fault-related corridor"])}.`,
+    rootCause: pick(["Natural fracture network intersected.", "Vuggy porosity column open to wellbore.", "Induced losses from exceeding fracture gradient."]),
+    resolution: pick(["LCM pill (fine-medium) restored full returns in 6 h.", "GCMT + cement plug staged overnight.", "Reduced flow + hemlock pills managed to seepage limit."]),
+  }),
+  KICK: (c, d) => ({
+    description: `${c}: Positive flow check at ${Math.round(d)} m MD during connection — shut-in, SICP ${irange(450, 780)} psi recorded.`,
+    rootCause: "Higher-than-modeled pore pressure in overpressured marl interval.",
+    resolution: "Kill mud circulated per Driller's method; well stable post-circulation.",
+  }),
+  WELLBORE_INSTABILITY: (c, d) => ({
+    description: `${c}: Torque spikes and hole fill tagged at ${Math.round(d)} m MD — caliper indicates breakout elongation NE-SW.`,
+    rootCause: "Reactive shale + stress-induced breakout due to suboptimal mud weight.",
+    resolution: pick(["Mud weight raised 0.6 ppg; salinity balanced; hole reamed to bottom.", "Open-hole exposure time reduced; casing point pulled higher."]),
+  }),
+  HIGH_PRESSURE: (c, d) => ({
+    description: `${c}: PWD step and gas peaks indicate abnormal pressure onset at ${Math.round(d)} m MD — pore pressure updated to ${range(12.6, 15.2).toFixed(1)} ppg EMW.`,
+    rootCause: "Undercompartmentalized overpressure below seal transition.",
+    resolution: "Mud weight incrementally increased; flow checks extended; safe penetration continued.",
+  }),
+  HOLE_CLEANING: (c, d) => ({
+    description: `${c}: Elevated standpipe pressure trends and cuttings accumulation noted at ${Math.round(d)} m MD in ${irange(32, 74)} deg section.`,
+    rootCause: "Marginal annular velocity in deviated section; RPM pauses allowed settling.",
+    resolution: pick(["Rotating/reaming tours + swept pills reinstated; pressures normalized.", "Flow rate boosted to cleaning envelope; reaming pass run."]),
+  }),
+  TORQUE_DRAG: (c, d) => ({
+    description: `${c}: Off-bottom torque reaching ${irange(22, 41)} kft-lb and drag ${irange(60, 130)} klbs observed near ${Math.round(d)} m MD.`,
+    rootCause: "Extended lateral exposure + cutting bed agglomeration on low side.",
+    resolution: "Dowel placed, lubricant pill + rotation schedule optimized; friction factors modeled to 0.19.",
+  }),
+  DIFFERENTIAL_STUCK: (c, d) => ({
+    description: `${c}: Differential sticking tendency against permeable streak at ${Math.round(d)} m MD — differential ${irange(1400, 2900)} psi.`,
+    rootCause: "Large overbalance vs permeable sand interval; filter cake thickening.",
+    resolution: pick(["Pipe freed via u-tube/spotting pill after 90 min.", "Reduced overbalance plan adopted for subsequent runs."]),
+  }),
+  EQUIPMENT_FAILURE: (c, d) => ({
+    description: `${c}: ${pick(["Mud pump liner failure", "Top-drive stalling", "BOP ram seal leak detected during test", "Drawworks brake issue"])} recorded near ${Math.round(d)} m MD.`,
+    rootCause: "Mechanical fatigue in sustained-duty component.",
+    resolution: `${irange(4, 22)} h repair with standby parts from the equipment pool.`,
+  }),
+};
+
+const SEV_FOR = { STUCK_PIPE: ["HIGH", "CRITICAL"], LOST_CIRCULATION: ["MEDIUM", "HIGH"], KICK: ["HIGH", "CRITICAL"], WELLBORE_INSTABILITY: ["MEDIUM", "HIGH"], HIGH_PRESSURE: ["HIGH", "CRITICAL"], HOLE_CLEANING: ["LOW", "MEDIUM", "HIGH"], TORQUE_DRAG: ["MEDIUM", "HIGH"], DIFFERENTIAL_STUCK: ["MEDIUM", "HIGH"], EQUIPMENT_FAILURE: ["MEDIUM", "HIGH"] } as Record<string, string[]>;
+
+interface SeededEvent {
+  eventType: string;
+  severity: string;
+  depthMdM: number;
+  durationHr: number;
+  date: Date;
+  formationName: string;
+}
+
+function formationForDepth(md: number): string {
+  const f = FORMATIONS.find((x) => md >= x.top && md < x.bottom);
+  return f ? f.name : "Zubair Sandstone";
+}
+
+async function main() {
+  console.log("Seeding eRTMAC-NWIS demo dataset…");
+
+  // wipe in FK order
+  await db.auditLog.deleteMany();
+  await db.similarityCache.deleteMany();
+  await db.riskPrediction.deleteMany();
+  await db.riskZone.deleteMany();
+  await db.documentChunk.deleteMany();
+  await db.documentMeta.deleteMany();
+  await db.lesson.deleteMany();
+  await db.scenarioAnalysis.deleteMany();
+  await db.reportDoc.deleteMany();
+  await db.alertItem.deleteMany();
+  await db.modelVersion.deleteMany();
+  await db.systemConfig.deleteMany();
+  await db.nptEvent.deleteMany();
+  await db.drillingEvent.deleteMany();
+  await db.bitRun.deleteMany();
+  await db.casingSection.deleteMany();
+  await db.pressurePoint.deleteMany();
+  await db.mudRecord.deleteMany();
+  await db.parameterSample.deleteMany();
+  await db.wellFormation.deleteMany();
+  await db.trajectoryPoint.deleteMany();
+  await db.well.deleteMany();
+  await db.formation.deleteMany();
+  await db.field.deleteMany();
+  await db.user.deleteMany();
+
+  // ---------------- USERS ----------------
+  const pwHash = hashPassword("demo1234");
+  await db.user.createMany({
+    data: [
+      { email: "admin@nwis.demo", name: "Amina Rahman", role: "ADMIN", passwordHash: pwHash, jobTitle: "Platform Administrator", organization: "eRTMAC Energy" },
+      { email: "engineer@nwis.demo", name: "Daniel Okafor", role: "DRILLING_ENGINEER", passwordHash: pwHash, jobTitle: "Senior Drilling Engineer", organization: "eRTMAC Energy" },
+      { email: "geologist@nwis.demo", name: "Sara Haddad", role: "GEOLOGIST", passwordHash: pwHash, jobTitle: "Operations Geologist", organization: "eRTMAC Energy" },
+      { email: "viewer@nwis.demo", name: "Tom Becker", role: "VIEWER", passwordHash: pwHash, jobTitle: "Analyst", organization: "eRTMAC Partners" },
+    ],
+  });
+
+  // ---------------- FIELDS & FORMATIONS ----------------
+  const fieldRows = await Promise.all(
+    FIELDS.map((f) =>
+      db.field.create({
+        data: { code: f.code, name: f.name, country: f.country, basin: f.basin, centerLat: f.centerLat, centerLng: f.centerLng, areaKm2: f.areaKm2, description: f.desc },
+      }),
+    ),
+  );
+  const fieldByCode = new Map(fieldRows.map((f) => [f.code, f]));
+
+  const formRows = await Promise.all(
+    FORMATIONS.map((f) =>
+      db.formation.create({ data: { name: f.name, lithology: f.lithology, typicalTopM: f.top, typicalBottomM: f.bottom, description: f.desc, colorHex: f.colorHex } }),
+    ),
+  );
+  const formByName = new Map(formRows.map((f) => [f.name, f]));
+  const formId = (name: string | undefined | null) => (name ? formByName.get(name)?.id : undefined);
+
+  // ---------------- WELLS ----------------
+  // Planned well
+  const planned = {
+    code: "W-501",
+    name: "NWIS Pioneer 501",
+    centerLat: 24.48,
+    centerLng: 54.35,
+    tdM: 3450,
+    type: "PLANNED",
+    deviationType: "J",
+  };
+
+  interface WellSeedSpec {
+    code: string; fieldCode: string; distanceKm: number; bearing: number;
+    devType?: string; year: number; tdOverride?: number;
+  }
+
+  const wellSpecs: WellSeedSpec[] = [];
+  // Field Alpha offsets — engineered placements/distances relative to W-501 at field center
+  const alphaLayout: Record<string, [number, number]> = {
+    "W-101": [2.4, 305], "W-102": [5.6, 210], "W-103": [1.8, 25], "W-104": [4.2, 170],
+    "W-105": [6.9, 30], "W-106": [3.6, 245], "W-107": [6.1, 130], "W-108": [3.1, 150],
+    "W-109": [7.4, 285], "W-110": [3.4, 80],
+  };
+  Object.entries(alphaLayout).forEach(([code, [km, brg]]) =>
+    wellSpecs.push({ code, fieldCode: "FIELD_ALPHA", distanceKm: km, bearing: brg, year: 2014 + irange(0, 9) }),
+  );
+
+  const otherFields = ["FIELD_BETA", "FIELD_GAMMA", "FIELD_DELTA", "FIELD_OMEGA"];
+  let idx = 111;
+  for (const fc of otherFields) {
+    for (let j = 0; j < 10; j++) {
+      const center = FIELDS.find((f) => f.code === fc)!;
+      const pos = placeAt(center.centerLat, center.centerLng, range(1.2, 8.5), range(0, 360));
+      const code = `W-${idx++}`;
+      wellSpecs.push({
+        code,
+        fieldCode: fc,
+        // absolute placement used when distanceKm absent — handled below via fallback
+        distanceKm: -1,
+        bearing: -1,
+        year: 2014 + irange(0, 10),
+        ...(fc === "FIELD_OMEGA" ? { devType: j % 3 === 0 ? "HORIZONTAL" : j % 2 === 0 ? "J" : "S" } : {}),
+        ...(fc === "FIELD_DELTA" ? { devType: j % 2 === 0 ? "J" : "S" } : {}),
+        ...({} as never),
+      });
+      // store absolute position for non-alpha
+      (wellSpecs[wellSpecs.length - 1] as WellSeedSpec & { absLat?: number; absLng?: number }).absLat = pos.lat;
+      (wellSpecs[wellSpecs.length - 1] as WellSeedSpec & { absLat?: number; absLng?: number }).absLng = pos.lng;
+    }
+  }
+
+  // planned well record first
+  await db.well.create({
+    data: {
+      code: planned.code,
+      name: planned.name,
+      fieldId: fieldByCode.get("FIELD_ALPHA")!.id,
+      type: "PLANNED",
+      status: "PLANNED",
+      latitude: planned.centerLat,
+      longitude: planned.centerLng,
+      tdM: planned.tdM,
+      plannedDepthM: planned.tdM,
+      plannedFormation: "Zubair Sandstone",
+      deviationType: "J",
+      year: 2025,
+      isPlanned: true,
+      notes: "Planned exploratory appraisal well — NWIS flagship demo well.",
+      riskScore: 0.62,
+      riskLevel: "HIGH",
+    },
+  });
+
+  const createdWells: Array<{ id: string; code: string; fieldCode: string; tdM: number }> = [];
+
+  for (const spec of wellSpecs) {
+    const field = fieldByCode.get(spec.fieldCode)!;
+    const isAlpha = spec.fieldCode === "FIELD_ALPHA";
+    const baseFieldCenter = FIELDS.find((f) => f.code === spec.fieldCode)!;
+
+    let lat: number, lng: number;
+    if (isAlpha) {
+      const p = placeAt(planned.centerLat, planned.centerLng, spec.distanceKm, spec.bearing);
+      lat = p.lat; lng = p.lng;
+    } else {
+      const s = spec as WellSeedSpec & { absLat?: number; absLng?: number };
+      lat = s.absLat!; lng = s.absLng!;
+    }
+
+    // Total depth ranges per field; story wells tuned
+    let tdM: number;
+    if (STUCK_WELLS.includes(spec.code)) tdM = range(3320, 3520);
+    else if (LC_DEEP.includes(spec.code) && !isAlpha === false && spec.fieldCode === "FIELD_ALPHA") tdM = range(3550, 3720);
+    else if (spec.fieldCode === "FIELD_ALPHA") tdM = range(2950, 3650);
+    else if (spec.fieldCode === "FIELD_BETA") tdM = range(3400, 4250);
+    else if (spec.fieldCode === "FIELD_GAMMA") tdM = range(2800, 3650);
+    else if (spec.fieldCode === "FIELD_DELTA") tdM = range(2550, 3400);
+    else tdM = range(3150, 4300);
+
+    const devType =
+      spec.devType ??
+      (STUCK_WELLS.includes(spec.code) ? "J" : pick(["VERTICAL", "VERTICAL", "J", "S"]));
+
+    const spudYear = spec.year;
+    const spud = new Date(Date.UTC(spudYear, irange(0, 11), irange(1, 27)));
+    const completion = new Date(spud.getTime() + irange(38, 92) * 86400000);
+
+    const well = await db.well.create({
+      data: {
+        code: spec.code,
+        name: `${baseFieldCenter.name.replace("Field ", "")} Producer ${spec.code.slice(2)}`,
+        fieldId: field.id,
+        type: spec.fieldCode === "FIELD_OMEGA" ? "DEVELOPMENT" : pick(["DEVELOPMENT", "EXPLORATION", "APPRAISAL"]),
+        status: "DRILLED",
+        latitude: lat,
+        longitude: lng,
+        spudDate: spud,
+        completionDate: completion,
+        tdM: Math.round(tdM),
+        rigName: `Rig ${String.fromCharCode(65 + (idx % 6))}-${100 + (idx % 20)}`,
+        year: spudYear,
+        deviationType: devType,
+      },
+    });
+    createdWells.push({ id: well.id, code: spec.code, fieldCode: spec.fieldCode, tdM: well.tdM });
+  }
+
+  console.log(`Created ${createdWells.length + 1} wells.`);
+
+  // ---- series data ----
+  const trajectoryRows: Parameters<typeof db.trajectoryPoint.createMany>[0]["data"] = [];
+  const sampleRows: Array<Parameters<typeof db.parameterSample.createMany>[0]["data"][number]> = [];
+  const mudRows: Array<Parameters<typeof db.mudRecord.createMany>[0]["data"][number]> = [];
+  const pressRows: Array<Parameters<typeof db.pressurePoint.createMany>[0]["data"][number]> = [];
+  const casingRows: Array<Parameters<typeof db.casingSection.createMany>[0]["data"][number]> = [];
+  const bitRows: Array<Parameters<typeof db.bitRun.createMany>[0]["data"][number]> = [];
+  const wfRows: Array<{ wellId: string; formationId: string; topMdM: number; bottomMdM: number; avgRopMph: number }> = [];
+
+  const GAPS_MW_HEAVY = ["W-103", "W-109"]; // ~18% mud weight missing
+  const GAPS_PRESS_LIGHT = ["W-103", "W-112", "W-117"]; // ~7% pressure missing
+
+  for (const w of createdWells) {
+    // Trajectory
+    const dev = (await db.well.findUnique({ where: { code: w.code } }))!.deviationType;
+    const pts = dev === "HORIZONTAL" ? 22 : 18;
+    for (let i = 0; i <= pts; i++) {
+      const frac = i / pts;
+      const md = Math.round(frac * w.tdM);
+      let incl = 0, ns = 0, ew = 0;
+      if (dev !== "VERTICAL") {
+        const kick = dev === "HORIZONTAL" ? 0.45 : 0.62;
+        incl = frac < kick ? frac * frac * (dev === "HORIZONTAL" ? 91 : range(34, 58)) : dev === "HORIZONTAL" ? 90 + range(-1, 1) : range(38, 56);
+        const azim = pick([30, 135, 215, 300]);
+        const hd = dev === "HORIZONTAL" ? Math.max(0, md - w.tdM * kick) : (incl / 90) * md * 0.35;
+        ns = hd * Math.cos((azim * Math.PI) / 180);
+        ew = hd * Math.sin((azim * Math.PI) / 180);
+      }
+      trajectoryRows.push({
+        wellId: w.id, seq: i, mdM: md, tvdM: Math.round(md * (dev === "VERTICAL" || incl < 5 ? 1 : Math.cos(((incl || 40) * Math.PI) / 180))),
+        inclDeg: Math.round(incl * 10) / 10, azimDeg: dev === "VERTICAL" ? 0 : pick([30, 135, 215, 300]),
+        nsOffsetM: Math.round(ns), ewOffsetM: Math.round(ew),
+      });
+    }
+
+    // Parameter samples every ~45 m
+    for (let md = 120; md <= w.tdM; md += 45) {
+      const depFactor = md / w.tdM;
+      const missMW = GAPS_MW_HEAVY.includes(w.code) && ((md / 45) % 11 === 0 || (md / 45) % 17 === 0);
+      const missPress = GAPS_PRESS_LIGHT.includes(w.code) && (md / 45) % 14 === 0;
+      const unitIssue = w.code === "W-117" && (md / 45) % 23 === 0; // kg/l-like value out of envelope
+      sampleRows.push({
+        wellId: w.id, mdM: md, tvdM: Math.round(md * (w.tdM > 3600 ? 0.97 : 1)),
+        ropMph: Math.round(range(34, 14) * (1 - depFactor * 0.72) * 10) / 10 + (rnd() > 0.98 ? null as never : 0) as unknown as number,
+        wobKlb: Math.round(range(18, 33) * 10) / 10,
+        rpm: Math.round(range(220, 90)),
+        torqueKlbFt: Math.round(range(12, 34) * 10) / 10,
+        mudWeightPpg: missMW ? null : unitIssue ? range(14, 17.5) : Math.round(range(9.2, 13.4 + depFactor * 2.4) * 100) / 100,
+        sppPsi: missPress ? null : Math.round(range(1900, 4300)),
+        flowRateGpm: Math.round(range(480, 850)),
+        tempC: Math.round(range(38, 138) * depFactor + 14),
+      });
+    }
+
+    // Mud records
+    const systems = ["WBM", "SBM", "OBM"];
+    let cur = 0;
+    const breaks = [w.tdM * 0.18, w.tdM * 0.44, w.tdM * 0.71, w.tdM];
+    for (const brk of breaks) {
+      mudRows.push({
+        wellId: w.id, mdFromM: Math.round(cur), mdToM: Math.round(brk),
+        system: brk > w.tdM * 0.5 ? pick(systems) : "WBM",
+        weightPpg: Math.round((range(9.2, 10) + (brk / w.tdM) * range(1.8, 3.4)) * 100) / 100,
+        pvCp: Math.round(range(12, 34)), ypLb100ft2: Math.round(range(8, 26)), ph: Math.round(range(8.6, 10.4) * 10) / 10,
+        fluidLossCc: Math.round(range(2.4, 9.8) * 10) / 10,
+      });
+      cur = brk;
+    }
+
+    // Pressure points
+    for (let i = 0; i < irange(4, 7); i++) {
+      const md = Math.round(w.tdM * (i + 1) / 8);
+      pressRows.push({
+        wellId: w.id, mdM: md,
+        porePpg: Math.round((9.4 + (md / w.tdM) * 2.1 + (md > w.tdM * 0.8 ? range(0.8, 2.4) : 0)) * 100) / 100,
+        fracPpg: Math.round((14.2 + (md / w.tdM) * 2.6) * 100) / 100,
+        tempDegC: Math.round(range(60, 148)),
+        testType: pick(["XPT", "LOT", "FIT", "MODEL", "DST"]),
+      });
+    }
+
+    // Casing
+    const casProgram = [
+      { sizeIn: 30, weightLbFt: "L80 87.5", grade: "K55", shoeMdM: 65 },
+      { sizeIn: 20, weightLbFt: "J55 94", grade: "K55", shoeMdM: 420 },
+      { sizeIn: 13.375, weightLbFt: "N80 61", grade: "N80", shoeMdM: Math.round(w.tdM * 0.36) },
+      { sizeIn: 9.625, weightLbFt: "N80 47", grade: "N80", shoeMdM: Math.round(w.tdM * 0.64) },
+      { sizeIn: 7, weightLbFt: "P110 29", grade: "P110", shoeMdM: Math.round(w.tdM * 0.95) },
+    ];
+    for (const c of casProgram) {
+      casingRows.push({ wellId: w.id, sizeIn: c.sizeIn, weightLbFt: c.weightLbFt.split(" ")[1], grade: c.grade, shoeMdM: c.shoeMdM, shoeTvdM: c.shoeMdM, cementTopM: Math.max(0, c.shoeMdM - irange(240, 480)) });
+    }
+
+    // Bits
+    let bitMd = 80;
+    let bitNo = 1;
+    while (bitMd < w.tdM * 0.97) {
+      const seg = Math.min(w.tdM * 0.97 - bitMd, irange(340, 720));
+      bitRows.push({
+        wellId: w.id, number: bitNo, type: bitNo === 1 ? "ROLLER_CONE" : pick(["PDC", "PDC", "HYBRID", "BI_CENTER"]),
+        sizeIn: bitNo === 1 ? 26 : bitNo === 2 ? 17.5 : bitNo === 3 ? 12.25 : 8.5,
+        mdInM: bitMd, mdOutM: bitMd + seg, footageM: seg, avgRopMph: Math.round(range(12, 46) * 10) / 10,
+        dullGrade: pick(["1-1-WT-A-X-I-NO-TD", "2-2-BT-S-X-I-NO-TD", "0-1-RO-G-X-I-NO-TD"]),
+      });
+      bitMd += seg;
+      bitNo++;
+    }
+
+    // WellFormations penetrated
+    for (const f of FORMATIONS) {
+      if (f.top < w.tdM) {
+        wfRows.push({
+          wellId: w.id, formationId: formByName.get(f.name)!.id,
+          topMdM: f.top, bottomMdM: Math.min(f.bottom, w.tdM),
+          avgRopMph: Math.round(range(14, 42) * 10) / 10,
+        });
+      }
+    }
+  }
+
+  await db.trajectoryPoint.createMany({ data: trajectoryRows });
+  // chunked inserts for sqlite speed
+  for (let i = 0; i < sampleRows.length; i += 400) await db.parameterSample.createMany({ data: sampleRows.slice(i, i + 400) as never });
+  await db.mudRecord.createMany({ data: mudRows as never });
+  await db.pressurePoint.createMany({ data: pressRows as never });
+  await db.casingSection.createMany({ data: casingRows as never });
+  await db.bitRun.createMany({ data: bitRows as never });
+  for (let i = 0; i < wfRows.length; i += 300) await db.wellFormation.createMany({ data: wfRows.slice(i, i + 300) as never });
+
+  // ---------------- EVENTS + NPT ----------------
+  const drillEventRows: Array<Parameters<typeof db.drillingEvent.createMany>[0]["data"][number]> = [];
+  const nptRows: Array<Parameters<typeof db.nptEvent.createMany>[0]["data"][number]> = [];
+
+  const getWell = (code: string) => createdWells.find((w) => w.code === code)!;
+
+  function pushStoryEvents(code: string, etype: string, count: number, dFrom: number, dTo: number) {
+    const w = getWell(code);
+    for (let i = 0; i < count; i++) {
+      const depth = Math.round(range(dFrom, dTo));
+      const sev = pick(SEV_FOR[etype]);
+      const dur = range(2, 19);
+      const text = EVENT_TEXT[etype](code, depth);
+      drillEventRows.push({
+        wellId: w.id, formationId: formId(formationForDepth(depth)), eventType: etype, severity: sev,
+        depthMdM: depth, durationHr: Math.round(dur * 10) / 10,
+        dateOccurred: new Date(Date.UTC(2015 + irange(0, 9), irange(0, 11), irange(1, 27))),
+        description: text.description, rootCause: text.rootCause, resolution: text.resolution,
+        costImpactUsd: Math.round(range(80_000, 1_400_000)),
+      });
+      // matching NPT mostly
+      if (etype !== "TORQUE_DRAG" || rnd() > 0.5) {
+        nptRows.push({
+          wellId: w.id, formationId: formId(formationForDepth(depth)),
+          category: etype === "EQUIPMENT_FAILURE" ? "EQUIPMENT" : etype,
+          causeCode: `${etype.slice(0, 3)}-${irange(10, 99)}`,
+          depthMdM: depth, hoursLost: Math.round(dur * 10) / 10,
+          dateOccurred: new Date(Date.UTC(2015 + irange(0, 9), irange(0, 11), irange(1, 27))),
+          description: `${text.description.split("—")[0]} — ${dur.toFixed(1)} h NPT`,
+        });
+      }
+    }
+  }
+
+  // Engineered clusters
+  STUCK_WELLS.forEach((c) => pushStoryEvents(c, "STUCK_PIPE", 2, 2780, 2960)); // main storyline window
+  EXTRA_STUCK.forEach((c) => pushStoryEvents(c, "STUCK_PIPE", 1, 2790, 2910));
+  LC_SHALLOW.forEach((c) => pushStoryEvents(c, "LOST_CIRCULATION", 2, 2600, 2860));
+  LC_DEEP.forEach((c) => pushStoryEvents(c, "LOST_CIRCULATION", 2, 3260, 3520));
+  UNSTABLE_GAMMA.forEach((c) => pushStoryEvents(c, "WELLBORE_INSTABILITY", irange(1, 2), 520, 1010));
+  HOLE_CLEAN_DELTA.forEach((c) => pushStoryEvents(c, "HOLE_CLEANING", irange(1, 2), 2150, 3250));
+  TORQUE_OMEGA.forEach((c) => pushStoryEvents(c, "TORQUE_DRAG", irange(1, 2), 2600, 3800));
+  DIFF_STUCK_OMEGA.forEach((c) => pushStoryEvents(c, "DIFFERENTIAL_STUCK", irange(1, 2), 2700, 3600));
+  HIGH_PRESSURE_BETA.forEach((c) => pushStoryEvents(c, "HIGH_PRESSURE", irange(1, 2), 3620, 3960));
+  // Kick events among beta wells
+  ["W-114", "W-117", "W-120"].forEach((c) => pushStoryEvents(c, "KICK", irange(1, 2), 3650, 3980));
+  // Additional natural texture across all drilled wells
+  for (const w of createdWells) {
+    const extraCount = irange(2, 5);
+    for (let i = 0; i < extraCount; i++) {
+      const etype = pick(["EQUIPMENT_FAILURE", "WAITING_ON_WEATHER" in EVENT_TEXT ? "OTHER" : "OTHER", "EQUIPMENT_FAILURE", "HOLE_CLEANING", "TORQUE_DRAG"]);
+      const effType = etype === "OTHER" ? "EQUIPMENT_FAILURE" : etype;
+      const depth = Math.round(range(400, w.tdM - 100));
+      const dur = range(2, 15);
+      const text = EVENT_TEXT[effType](w.code, depth);
+      drillEventRows.push({
+        wellId: w.id, formationId: formId(formationForDepth(depth)), eventType: effType,
+        severity: pick(SEV_FOR[effType]), depthMdM: depth, durationHr: Math.round(dur * 10) / 10,
+        dateOccurred: new Date(Date.UTC(2015 + irange(0, 9), irange(0, 11), irange(1, 27))),
+        description: text.description, rootCause: text.rootCause, resolution: text.resolution,
+        costImpactUsd: Math.round(range(40_000, 700_000)),
+      });
+    }
+    // ambient NPT sprinkles
+    const nptExtra = irange(2, 5);
+    for (let i = 0; i < nptExtra; i++) {
+      const cat = pick(["EQUIPMENT", "WAITING", "CEMENTING", "LOGGING", "FORMATION", "OTHER"]);
+      const depth = Math.round(range(300, w.tdM));
+      const hrs = Math.round(range(1.5, 28) * 10) / 10;
+      nptRows.push({
+        wellId: w.id, formationId: formId(formationForDepth(depth)), category: cat,
+        causeCode: `${cat.slice(0, 2)}-${irange(10, 99)}`, depthMdM: depth, hoursLost: hrs,
+        dateOccurred: new Date(Date.UTC(2015 + irange(0, 9), irange(0, 11), irange(1, 27))),
+        description: `${cat.replace(/_/g, " ").toLowerCase()} related delay (${hrs} h) recorded at ${depth} m MD on ${w.code}.`,
+      });
+    }
+  }
+
+  for (let i = 0; i < drillEventRows.length; i += 400) await db.drillingEvent.createMany({ data: drillEventRows.slice(i, i + 400) as never });
+  for (let i = 0; i < nptRows.length; i += 400) await db.nptEvent.createMany({ data: nptRows.slice(i, i + 400) as never });
+  console.log(`Events: ${drillEventRows.length}, NPT: ${nptRows.length}`);
+
+  // Update aggregate risk per well from events
+  for (const w of createdWells) {
+    const evs = await db.drillingEvent.findMany({ where: { wellId: w.id }, select: { severity: true } });
+    const score = evs.reduce((s, e) => s + (e.severity === "CRITICAL" ? 0.22 : e.severity === "HIGH" ? 0.13 : e.severity === "MEDIUM" ? 0.06 : 0.02), 0);
+    await db.well.update({ where: { id: w.id }, data: { riskScore: Math.min(0.96, score), riskLevel: score >= 0.5 ? "CRITICAL" : score >= 0.3 ? "HIGH" : score >= 0.12 ? "MEDIUM" : "LOW" } });
+  }
+
+  // ---------------- LESSONS ----------------
+  const lessonsData = [
+    {
+      title: "Zubair stuck-pipe window requires controlled connections",
+      category: "STUCK_PIPE", fieldCode: "FIELD_ALPHA", formationName: "Zubair Sandstone", depthFromM: 2750, depthToM: 2980,
+      observation: "4 nearby wells (W-101, W-103, W-108, W-110) experienced stuck-pipe events between 2750\u20132950 m associated with reactive interbeds.",
+      lessonText: "Minimize connection time and maintain turbulence-flow circulation while penetrating 2750\u20132950 m; schedule a dedicated reaming tour.",
+      historicalResponse: "Wells applying pre-emptive circulation schedules avoided further incidents in 4 of 5 later cases.", evidenceWellCodes: JSON.stringify(["W-101", "W-103", "W-108", "W-110"]), evidenceCount: 4, confidence: 88, tags: JSON.stringify(["stuck-pipe", "zubair", "connections"]),
+    },
+    {
+      title: "Kurra Dolomite natural-loss streaks near 2700 m",
+      category: "LOST_CIRCULATION", fieldCode: "FIELD_ALPHA", formationName: "Kurra Dolomite", depthFromM: 2600, depthToM: 2870,
+      observation: "Three offset wells (W-102, W-106, W-113) recorded partial/full losses entering fractured dolomite near 2700\u20132860 m.",
+      lessonText: "Stage LCM capacity and treat the top of Kurra Dolomite as a loss-risk marker; verify frac gradient before raising MW.",
+      historicalResponse: "Proactive LCM staging reduced loss-severity from 'total' to 'seepage' in subsequent wells.", evidenceWellCodes: JSON.stringify(["W-102", "W-106", "W-113"]), evidenceCount: 3, confidence: 82, tags: JSON.stringify(["lost-circulation", "kurra", "lcm"]),
+    },
+    {
+      title: "Yamama carbonate tolerates controlled losses only above design margin",
+      category: "LOST_CIRCULATION", fieldCode: "FIELD_ALPHA", formationName: "Yamama Carbonate", depthFromM: 3260, depthToM: 3520,
+      observation: "Deep losses (W-104, W-107, W-112) coincided with MW > frac-gradient margin inside vuggy columns.",
+      lessonText: "Hold MW at lower-safe bound through Yamama; prepare GCMT/cement contingency and case-off strategy for >40 bbl/h losses.",
+      historicalResponse: "Two of three offsets ended with unplanned liners after prolonged losses.", evidenceWellCodes: JSON.stringify(["W-104", "W-107", "W-112"]), evidenceCount: 3, confidence: 79, tags: JSON.stringify(["lost-circulation", "yamama"]),
+    },
+    {
+      title: "Beta overpressure onset requires incremental MW policy",
+      category: "HIGH_PRESSURE", fieldCode: "FIELD_BETA", formationName: "Sargelu Marl", depthFromM: 3620, depthToM: 3980,
+      observation: "PWD steps + background-gas peaks across four Beta wells flag abnormal-pressure onset near 3650\u20133900 m.",
+      lessonText: "Apply 0.3\u20130.5 ppg incremental MW approach with XPT calibration when Sargelu transition is prognosed.",
+      historicalResponse: "Controlled penetrations avoided kicks in later campaigns.", evidenceWellCodes: JSON.stringify(["W-116", "W-118", "W-119", "W-120"]), evidenceCount: 4, confidence: 85, tags: JSON.stringify(["overpressure", "sargelu"]),
+    },
+    {
+      title: "Gamma shales respond to salinity-balanced inhibition",
+      category: "WELLBORE_INSTABILITY", fieldCode: "FIELD_GAMMA", formationName: "Hartha Shale", depthFromM: 450, depthToM: 1020,
+      observation: "Breakouts and hole-fill reported in five Gamma wells drilled with unbalanced WBM programs.",
+      lessonText: "Balance chlorides for activity-matched inhibition and cap open-hole exposure at 9 days through Hartha Shale.",
+      historicalResponse: "Later wells showed 60% reduction in reaming time in the same section.", evidenceWellCodes: JSON.stringify(["W-121", "W-122", "W-123", "W-125", "W-127"]), evidenceCount: 5, confidence: 86, tags: JSON.stringify(["instability", "hartha", "inhibition"]),
+    },
+    {
+      title: "Delta deviated sections demand active cuttings management",
+      category: "HOLE_CLEANING", fieldCode: "FIELD_DELTA", formationName: "Nahr Umr Sandstone", depthFromM: 2150, depthToM: 3250,
+      observation: "Five deviated wells displayed packing indicators when flow fell below the annular-velocity cleaning envelope past 35 deg inclination.",
+      lessonText: "Enforce rotating-time tours plus sweeps whenever incline exceeds 35 deg and AMS < cleaning threshold.",
+      historicalResponse: "Incidents dropped from 5 in 9 to 1 in 7 wells after enforcement.", evidenceWellCodes: JSON.stringify(["W-131", "W-133", "W-134", "W-136", "W-138"]), evidenceCount: 5, confidence: 84, tags: JSON.stringify(["hole-cleaning", "deviated"]),
+    },
+    {
+      title: "Omega long-reach laterals: friction management beats brute force",
+      category: "TORQUE_DRAG", fieldCode: "FIELD_OMEGA", formationName: "Yamama Carbonate", depthFromM: 2600, depthToM: 3900,
+      observation: "Torque/drag exceedances concentrated in three longest laterals (W-141, W-143, W-146).",
+      lessonText: "Plan lubricant spotted pills at defined footage milestones rather than reactive treatment.",
+      historicalResponse: "Torque stabilized within modeled friction factor 0.21 afterwards.", evidenceWellCodes: JSON.stringify(["W-141", "W-143", "W-146"]), evidenceCount: 3, confidence: 77, tags: JSON.stringify(["torque-drag", "omega"]),
+    },
+    {
+      title: "Differential sticking risk tracks overbalance windows",
+      category: "DIFFERENTIAL_STUCK", fieldCode: "FIELD_OMEGA", formationName: "Nahr Umr Sandstone", depthFromM: 2700, depthToM: 3400,
+      observation: "Permeable streak crossings with >1800 psi overbalance triggered sticking tendencies in 3 Omega wells.",
+      lessonText: "Keep overbalance < 1600 psi across identified streaks; shorten static time prior to connections.",
+      historicalResponse: "No recurrence in subsequent 5 laterals with revised targets.", evidenceWellCodes: JSON.stringify(["W-142", "W-147", "W-149"]), evidenceCount: 3, confidence: 81, tags: JSON.stringify(["diff-stuck", "overbalance"]),
+    },
+    {
+      title: "ROP degradation correlates with bit age beyond 60 h in carbonate transitions",
+      category: "PERFORMANCE", fieldCode: "FIELD_ALPHA", formationName: "Yamama Carbonate", depthFromM: 3260, depthToM: 3640,
+      observation: "Bit-run cross-analysis shows 28% mean ROP loss after 60 rotating hours entering Yamama.",
+      lessonText: "Schedule tripping before 60 bh in transition runs targeting Yamama unless MSE signals stay flat.",
+      historicalResponse: "Follow-up runs preserved ROP at 26\u201333 m/h average.", evidenceWellCodes: JSON.stringify(["W-104", "W-106", "W-108"]), evidenceCount: 3, confidence: 74, tags: JSON.stringify(["rop", "bits"]),
+    },
+    {
+      title: "Well W-103 remains strongest analog for NWIS Pioneer 501",
+      category: "OFFSET_ANALOG", fieldCode: "FIELD_ALPHA", formationName: "Zubair Sandstone", depthFromM: 2760, depthToM: 3260,
+      observation: "Same formation completion target, comparable J-type profile and pressure regime within 1.8 km of the planned surface location.",
+      lessonText: "Use W-103 daily reports as reference for the 2800\u20133000 m interval planning review.",
+      historicalResponse: "Analog ranking maintained across similarity engine recomputation runs.", evidenceWellCodes: JSON.stringify(["W-103", "W-101", "W-108"]), evidenceCount: 3, confidence: 91, tags: JSON.stringify(["analog", "w-501"]),
+    },
+  ];
+  for (const l of lessonsData) await db.lesson.create({ data: l });
+
+  // ---------------- DOCUMENTS + CHUNKS ----------------
+  const chunkQueue: Array<{ documentLabel: string; wellCode: string | null; content: string; sourceLabel: string; depthRefM?: number; eventType?: string }> = [];
+
+  for (const w of createdWells) {
+    const pdfName = `Well_${w.code}_Final_Report.pdf`;
+    const pages = irange(24, 68);
+    await db.documentMeta.create({
+      data: {
+        filename: pdfName, originalName: pdfName, mimeType: "application/pdf", sizeBytes: irange(2_400_000, 9_800_000),
+        docType: "FINAL_REPORT", status: "COMPLETE", ocrApplied: true, progress: 100, pageCount: pages,
+        stagesLog: JSON.stringify([{ stage: "OCR", at: "seed" }, { stage: "EXTRACTING", at: "seed" }, { stage: "INDEXED", at: "seed" }, { stage: "COMPLETE", at: "seed" }]),
+        extractedJson: JSON.stringify({ note: "Seeded historical final report", wellId: w.code, pageCoeff: pages }),
+        reviewState: "ACCEPTED", wellId: w.id, uploadedByName: "Historical Import",
+        createdAt: new Date(Date.UTC(w.code.endsWith("110") ? 2022 : 2015 + irange(0, 9), irange(0, 11), 15)),
+        processedAt: new Date(),
+      },
+    });
+    chunkQueue.push({
+      documentLabel: pdfName, wellCode: w.code,
+      content: `End-of-well summary for ${w.code} (${w.code.startsWith("W-1") ? "" : ""}): TD reached ${w.tdM} m MD in ${FORMATION_TYPE(w.tdM)}. Primary target ${PRIMARY_BY_FIELD[w.fieldCode]} was logged and evaluated. Overall NPT accumulated ${irange(6, 84)} h.`,
+      sourceLabel: `${w.code} · Final Report · Executive Summary`,
+    });
+    if (["W-101", "W-102", "W-103", "W-106", "W-108", "W-110", "W-113", "W-120"].includes(w.code)) {
+      const ddn = `Daily_Drilling_${w.code}_Day_${irange(30, 60)}.pdf`;
+      await db.documentMeta.create({
+        data: { filename: ddn, originalName: ddn, mimeType: "application/pdf", sizeBytes: irange(180_000, 900_000), docType: "DAILY_DRILLING", status: "COMPLETE", ocrApplied: true, progress: 100, pageCount: irange(2, 4), extractedJson: JSON.stringify({ wellId: w.code }), reviewState: "ACCEPTED", wellId: w.id, uploadedByName: "Historical Import", processedAt: new Date() },
+      });
+    }
+  }
+
+  // Chunks from all drilling events (the heart of RAG retrieval)
+  const allEvents = await db.drillingEvent.findMany({ include: { well: { select: { code: true } }, formation: { select: { name: true } } } });
+  for (const e of allEvents) {
+    chunkQueue.push({
+      documentLabel: `Daily_Drilling_${e.well.code}_Day_${e.dateOccurred.getUTCDate() % 30 + 1}.pdf`,
+      wellCode: e.well.code,
+      content: `${EVENT_SENTENCE(e.eventType)} Event on ${e.well.code} at ${Math.round(e.depthMdM)} m MD${e.formation?.name ? ` within ${e.formation.name}` : ""}: ${e.description} Root cause: ${e.rootCause ?? "not documented"} Resolution: ${e.resolution ?? "—"}`,
+      sourceLabel: `${e.well.code} · Daily Drilling Report · ${Math.round(e.depthMdM)} m MD`,
+      depthRefM: e.depthMdM, eventType: e.eventType,
+    });
+  }
+
+  // chunks from lessons
+  const lessons = await db.lesson.findMany();
+  for (const l of lessons) {
+    chunkQueue.push({
+      documentLabel: "Knowledge Base — Lessons Learned",
+      wellCode: null,
+      content: `Lesson learned (${l.category}): ${l.title}. Observation: ${l.observation} Recommended practice: ${l.lessonText} Historical response: ${l.historicalResponse}`,
+      sourceLabel: `Lesson · ${l.title.slice(0, 42)}`,
+      depthRefM: l.depthFromM ?? undefined,
+    });
+  }
+
+  for (let i = 0; i < chunkQueue.length; i += 200) {
+    await db.documentChunk.createMany({
+      data: chunkQueue.slice(i, i + 200).map((c, j) => ({
+        documentLabel: c.documentLabel, wellCode: c.wellCode, idx: i + j, content: c.content,
+        sourceLabel: c.sourceLabel, depthRefM: c.depthRefM ?? null, eventType: c.eventType ?? null,
+        embedding: embedText(c.content),
+      })),
+    });
+  }
+  console.log(`Chunks indexed: ${chunkQueue.length}`);
+
+  // ---------------- RISK ZONES ----------------
+  const zones: Array<Parameters<typeof db.riskZone.createMany>[0]["data"][number]> = [
+    { fieldCode: "FIELD_ALPHA", formationName: "Zubair Sandstone", riskType: "STUCK_PIPE", severity: "HIGH", probability: 0.78, confidence: 91, depthFromM: 2750, depthToM: 2980, evidenceWellCodes: JSON.stringify(STUCK_WELLS), evidenceCount: 4, description: "Reactive interbedded streaks cause pipe-packoff; multiple offset incidents clustered in this window." },
+    { fieldCode: "FIELD_ALPHA", formationName: "Kurra Dolomite", riskType: "LOST_CIRCULATION", severity: "MEDIUM", probability: 0.52, confidence: 83, depthFromM: 2600, depthToM: 2870, evidenceWellCodes: JSON.stringify(LC_SHALLOW), evidenceCount: 3, description: "Natural fracture corridors produce partial-to-full losses on entry." },
+    { fieldCode: "FIELD_ALPHA", formationName: "Yamama Carbonate", riskType: "LOST_CIRCULATION", severity: "HIGH", probability: 0.66, confidence: 79, depthFromM: 3260, depthToM: 3530, evidenceWellCodes: JSON.stringify(LC_DEEP), evidenceCount: 3, description: "Vuggy carbonate columns have absorbed full returns historically." },
+    { fieldCode: "FIELD_BETA", formationName: "Sargelu Marl", riskType: "HIGH_PRESSURE", severity: "CRITICAL", probability: 0.74, confidence: 88, depthFromM: 3620, depthToM: 3980, evidenceWellCodes: JSON.stringify(HIGH_PRESSURE_BETA), evidenceCount: 4, description: "Abnormal pore-pressure ramp begins in Sargelu transition." },
+    { fieldCode: "FIELD_BETA", formationName: "Sargelu Marl", riskType: "KICK", severity: "HIGH", probability: 0.58, confidence: 84, depthFromM: 3650, depthToM: 3980, evidenceWellCodes: JSON.stringify(["W-114", "W-117", "W-120"]), evidenceCount: 3, description: "Positive flow checks recorded when underbalanced by model lag." },
+    { fieldCode: "FIELD_GAMMA", formationName: "Hartha Shale", riskType: "WELLBORE_INSTABILITY", severity: "HIGH", probability: 0.63, confidence: 86, depthFromM: 450, depthToM: 1020, evidenceWellCodes: JSON.stringify(UNSTABLE_GAMMA), evidenceCount: 5, description: "Stress-driven breakout and hydration swelling observed extensively." },
+    { fieldCode: "FIELD_DELTA", formationName: "Nahr Umr Sandstone", riskType: "HOLE_CLEANING", severity: "MEDIUM", probability: 0.49, confidence: 82, depthFromM: 2150, depthToM: 3250, evidenceWellCodes: JSON.stringify(HOLE_CLEAN_DELTA), evidenceCount: 5, description: "Cuttings accumulation in >35° sections below cleaning-envelope flow rates." },
+    { fieldCode: "FIELD_OMEGA", formationName: "Yamama Carbonate", riskType: "TORQUE_DRAG", severity: "MEDIUM", probability: 0.47, confidence: 77, depthFromM: 2600, depthToM: 3900, evidenceWellCodes: JSON.stringify(TORQUE_OMEGA), evidenceCount: 3, description: "Long laterals accumulate tortuosity-driven torque peaks." },
+    { fieldCode: "FIELD_OMEGA", formationName: "Nahr Umr Sandstone", riskType: "DIFFERENTIAL_STUCK", severity: "MEDIUM", probability: 0.44, confidence: 79, depthFromM: 2700, depthToM: 3400, evidenceWellCodes: JSON.stringify(DIFF_STUCK_OMEGA), evidenceCount: 3, description: "High overbalance across permeable streaks produced sticking tendencies." },
+  ];
+  await db.riskZone.createMany({ data: zones });
+
+  // ---------------- ALERTS ----------------
+  await db.alertItem.createMany({
+    data: [
+      { type: "RISK_APPROACHING", priority: "HIGH", title: "Historical Risk Zone Approaching — Stuck Pipe", message: "W-501 planned path enters 2750\u20132950 m stuck-pipe zone evidenced by 3 similar wells (W-101, W-103, W-108). Review casing seat and connection plan.", wellCode: "W-501", metaJson: JSON.stringify({ depthFromM: 2750, depthToM: 2950, riskType: "STUCK_PIPE" }) },
+      { type: "HIGH_RISK_PREDICTION", priority: "CRITICAL", title: "New High-Risk Prediction for W-501", message: "Stuck Pipe risk predicted at 78% probability (confidence 91%) based on 4 similar offset wells.", wellCode: "W-501", metaJson: JSON.stringify({ riskType: "STUCK_PIPE", probability: 0.78 }) },
+      { type: "DATA_QUALITY", priority: "MEDIUM", title: "Data Quality Warning — W-103", message: "Missing mud-weight samples (18%) and standpipe pressure readings (7%) reduce prediction confidence.", wellCode: "W-103", metaJson: JSON.stringify({ missingMW: 18, missingPressure: 7 }) },
+      { type: "CONFIDENCE_DROP", priority: "LOW", title: "Model Confidence Note", message: "Lost-circulation predictions for Yamama Carbonate rely on 3 evidence wells — consider importing additional final reports to strengthen analogs.", metaJson: null },
+      { type: "DOC_COMPLETE", priority: "LOW", title: "Document Batch Indexed", message: "50 historical end-of-well reports OCR-extracted and semantically indexed for retrieval.", metaJson: JSON.stringify({ count: 50 }) },
+      { type: "NEW_EVENT", priority: "MEDIUM", title: "Consistent Pattern Detected", message: "4 of 6 similar wells experienced stuck-pipe events between 2750\u20132900 m \u2014 pattern consolidated into Risk Intelligence.", wellCode: "W-501", metaJson: null },
+    ],
+  });
+
+  // ---------------- MODEL VERSIONS ----------------
+  await db.modelVersion.createMany({
+    data: [
+      { version: "v0.9.0", modelName: "NWIS Offset Similarity Engine", trainedWells: 12, trainedEvents: 40, accuracy: 0.74, precisionVal: 0.71, recallVal: 0.69, f1: 0.7, falsePositives: 7, falseNegatives: 9, driftScore: 0.31, notes: "Initial prototype trained on Field Alpha subset.", releasedAt: new Date("2024-01-15"), isActive: false },
+      { version: "v1.0.0", modelName: "NWIS Offset Risk Engine", trainedWells: 26, trainedEvents: 128, accuracy: 0.81, precisionVal: 0.78, recallVal: 0.76, f1: 0.77, falsePositives: 5, falseNegatives: 7, driftScore: 0.22, notes: "Added pressure-regime factor and NPT weighting.", releasedAt: new Date("2024-05-02"), isActive: false },
+      { version: "v1.1.0", modelName: "NWIS Offset Risk Engine", trainedWells: 38, trainedEvents: 211, accuracy: 0.84, precisionVal: 0.82, recallVal: 0.8, f1: 0.81, falsePositives: 4, falseNegatives: 6, driftScore: 0.17, notes: "Expanded multi-field corpus; improved depth-band clustering.", releasedAt: new Date("2024-09-20"), isActive: false },
+      { version: "v1.2.0", modelName: "NWIS Offset Risk Engine", trainedWells: 50, trainedEvents: 317, accuracy: 0.87, precisionVal: 0.85, recallVal: 0.83, f1: 0.84, falsePositives: 3, falseNegatives: 4, driftScore: 0.09, notes: "Current production model. Hybrid retrieval embeddings upgraded; explainability factors re-weighted via SHAP-style analysis.", releasedAt: new Date("2025-01-10"), isActive: true },
+    ],
+  });
+
+  // ---------------- SYSTEM CONFIG ----------------
+  await db.systemConfig.create({
+    data: {
+      orgName: "eRTMAC Energy",
+      defaultUnits: "METRIC",
+      featuresJson: JSON.stringify({ liveMode: true, scenarioAnalysis: true, knowledgeGraph: true }),
+      aiConfigJson: JSON.stringify({ localEngine: "nwis-deterministic-v1.2.0", llmEnabled: false, minConfidenceWarn: 60 }),
+    },
+  });
+
+  console.log("✅ Seed complete.");
+  process.exit(0);
+}
+
+function FORMATION_TYPE(td: number): string {
+  const f = [...FORMATIONS].reverse().find((x) => td >= x.top);
+  return f ? f.name : "target";
+}
+
+function EVENT_SENTENCE(t: string): string {
+  switch (t) {
+    case "STUCK_PIPE": return "Stuck pipe occurred";
+    case "LOST_CIRCULATION": return "Drilling mud circulation was lost";
+    case "KICK": return "A kick (influx) was taken";
+    case "WELLBORE_INSTABILITY": return "Wellbore instability developed";
+    case "HIGH_PRESSURE": return "Abnormal formation pressure was encountered";
+    case "HOLE_CLEANING": return "Poor hole cleaning conditions appeared";
+    case "TORQUE_DRAG": return "Excessive torque and drag developed";
+    case "DIFFERENTIAL_STUCK": return "Differential sticking tendency arose";
+    default: return "Operational incident logged";
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,797 @@
+     1→"use client";
+     2→
+     3→import * as React from "react";
+     4→import {
+     5→  Boxes, Layers3, Route, Radar, RotateCcw, X, ChevronRight,
+     6→  Crosshair, Eye, Slice, Info, MousePointerClick,
+     7→} from "lucide-react";
+     8→import { PageHeader, Panel, StateBlock, riskColor } from "@/components/shared/ui-kit";
+     9→import { Button } from "@/components/ui/button";
+    10→import { Badge } from "@/components/ui/badge";
+    11→import { Checkbox } from "@/components/ui/checkbox";
+    12→import { Slider } from "@/components/ui/slider";
+    13→import { Label } from "@/components/ui/label";
+    14→import { api, fmtNum, mToFt } from "@/components/shared/api";
+    15→import { navigateTo } from "@/components/shared/router";
+    16→import { DEMO_DATA_NOTICE } from "@/lib/constants";
+    17→import type * as ThreeNS from "three";
+    18→
+    19→// ================= Types & data-model helpers =================
+    20→interface MarkerRow {
+    21→  code: string;
+    22→  name: string;
+    23→  fieldName: string;
+    24→  type: string;
+    25→  status?: string;
+    26→  latitude: number;
+    27→  longitude: number;
+    28→  tdM: number | null;
+    29→  riskLevel: string;
+    30→  deviationType?: string | null;
+    31→  eventCount: number;
+    32→  nptHours: number;
+    33→  distanceToPlannedKm: number | null;
+    34→}
+    35→
+    36→interface MapResponse {
+    37→  markers: MarkerRow[];
+    38→  plannedWell: { code: string; latitude: number; longitude: number } | null;
+    39→}
+    40→
+    41→interface ZoneRow {
+    42→  id: string;
+    43→  fieldCode: string;
+    44→  formationName: string | null;
+    45→  riskType: string;
+    46→  severity: string;
+    47→  probability: number;
+    48→  confidence: number;
+    49→  depthFromM: number;
+    50→  depthToM: number;
+    51→  lat: number | null;
+    52→  lng: number | null;
+    53→  radiusM: number | null;
+    54→  evidenceWellCodes: string[];
+    55→}
+    56→
+    57→interface SelectedWell {
+    58→  code: string;
+    59→  name: string;
+    60→  fieldName: string;
+    61→  tdM: number;
+    62→  riskLevel: string;
+    63→  deviationType: string;
+    64→  distanceKm: number | null;
+    65→  eventCount: number;
+    66→  nptHours: number;
+    67→}
+    68→
+    69→/** Stratigraphic staging for the scene (top depth m, accent color). */
+    70→const LAYERS: Array<[string, number, string]> = [
+    71→  ["Dammam Chalk", 420, "#94a3b8"],
+    72→  ["Hartha Shale", 1020, "#a78bfa"],
+    73→  ["Tayarat Carbonate", 1600, "#38bdf8"],
+    74→  ["Shuaiba Limestone", 2050, "#22d3ee"],
+    75→  ["Nahr Umr Sandstone", 2500, "#facc15"],
+    76→  ["Kurra Dolomite", 2760, "#34d399"],
+    77→  ["Zubair Sandstone", 3260, "#f97316"],
+    78→  ["Yamama Carbonate", 3640, "#fb7185"],
+    79→  ["Sargelu Marl", 4000, "#ef4444"],
+    80→];
+    81→
+    82→const PLANNED_COLOR = "#38bdf8";
+    83→const BG_COLOR = 0x0b1526;
+    84→
+    85→// Scene unit ≈ 100 m of MD vertically; horizontal mapped from real offsets.
+    86→const UNITS_PER_KM = 4.2;
+    87→const KM_PER_DEG_LAT = 111.32;
+    88→
+    89→interface TrajPt { md: number; x: number; z: number }
+    90→
+    91→function inclinationDeg(frac: number, deviationType: string): number {
+    92→  switch ((deviationType || "").toUpperCase()) {
+    93→    case "J":
+    94→      return frac < 0.62 ? 0 : 45; // kick at ~62% then hold 45°
+    95→    case "S": // build, hold, drop back
+    96→      if (frac < 0.42) return 0;
+    97→      if (frac < 0.6) return 45;
+    98→      if (frac < 0.85) return Math.max(0, 45 * (1 - (frac - 0.6) / 0.25));
+    99→      return 0;
+   100→    case "HORIZONTAL": // build to 90° then long lateral
+   101→      return frac < 0.55 ? 0 : frac < 0.72 ? ((frac - 0.55) / 0.17) * 90 : 90;
+   102→    default:
+   103→      return 0; // VERTICAL and unknowns stay straight
+   104→  }
+   105→}
+   106→
+   107→/** Procedural J-curve family — lateral offset accrues per segment inclination. */
+   108→function buildTrajectory(tdM: number, deviationType: string, dirRad: number): TrajPt[] {
+   109→  const td = Math.max(600, tdM || 3200);
+   110→  const n = 26;
+   111→  const raw: Array<{ f: number; l: number }> = [];
+   112→  let lateral = 0;
+   113→  for (let i = 1; i <= n; i++) {
+   114→    const thPrev = inclinationDeg((i - 1) / n, deviationType);
+   115→    const th = inclinationDeg(i / n, deviationType);
+   116→    lateral += (td / n) * Math.sin((((thPrev + th) / 2) * Math.PI) / 180);
+   117→    raw.push({ f: i / n, l: lateral });
+   118→  }
+   119→  if (deviationType.toUpperCase() === "HORIZONTAL" && lateral > 0) {
+   120→    const k = Math.max(1, 900 / lateral); // guarantee the promised ≥900 m lateral reach
+   121→    raw.forEach((r) => { r.l *= k; });
+   122→  }
+   123→  const dx = Math.sin(dirRad);
+   124→  const dz = Math.cos(dirRad);
+   125→  const pts: TrajPt[] = [{ md: 0, x: 0, z: 0 }];
+   126→  for (const r of raw) pts.push({ md: r.f * td, x: dx * (r.l / 100), z: dz * (r.l / 100) });
+   127→  return pts;
+   128→}
+   129→
+   130→function makeLabelTexture(THREE: typeof import("three"), text: string, accent: string): ThreeNS.CanvasTexture {
+   131→  const canvas = document.createElement("canvas");
+   132→  canvas.width = 256;
+   133→  canvas.height = 72;
+   134→  const ctx = canvas.getContext("2d");
+   135→  if (ctx) {
+   136→    ctx.fillStyle = "rgba(7,15,30,0.82)";
+   137→    ctx.strokeStyle = accent;
+   138→    ctx.lineWidth = 3;
+   139→    const r = 14;
+   140→    ctx.beginPath();
+   141→    ctx.moveTo(r + 2, 2); ctx.lineTo(canvas.width - r - 2, 2); ctx.quadraticCurveTo(canvas.width - 2, 2, canvas.width - 2, r + 2);
+   142→    ctx.lineTo(canvas.width - 2, canvas.height - r - 2); ctx.quadraticCurveTo(canvas.width - 2, canvas.height - 2, canvas.width - r - 2, canvas.height - 2);
+   143→    ctx.lineTo(r + 2, canvas.height - 2); ctx.quadraticCurveTo(2, canvas.height - 2, 2, canvas.height - r - 2);
+   144→    ctx.lineTo(2, r + 2); ctx.quadraticCurveTo(2, 2, r + 2, 2);
+   145→    ctx.closePath();
+   146→    ctx.fill();
+   147→    ctx.stroke();
+   148→    ctx.fillStyle = "#e2f3ff";
+   149→    ctx.font = "bold 34px ui-monospace, SFMono-Regular, Menlo, monospace";
+   150→    ctx.textAlign = "center";
+   151→    ctx.textBaseline = "middle";
+   152→    ctx.fillText(text.slice(0, 9), canvas.width / 2, canvas.height / 2 + 2);
+   153→  }
+   154→  const tex = new THREE.CanvasTexture(canvas);
+   155→  tex.needsUpdate = true;
+   156→  return tex;
+   157→}
+   158→
+   159→interface WellRecord {
+   160→  well: MarkerRow;
+   161→  planned: boolean;
+   162→  line: ThreeNS.Line;
+   163→  sprite: ThreeNS.Sprite | null;
+   164→  geometry: ThreeNS.BufferGeometry;
+   165→  base: TrajPt[];
+   166→  sx: number;
+   167→  sz: number;
+   168→  dirRad: number;
+   169→}
+   170→
+   171→interface HorizonRecord { top: number; plane: ThreeNS.Mesh; ring: ThreeNS.LineSegments }
+   172→interface ZoneRecord { zone: ZoneRow; mesh: ThreeNS.Mesh; capRing: ThreeNS.LineLoop }
+   173→
+   174→// ================= Component =================
+   175→export default function Visualization3DView() {
+   176→  const hostRef = React.useRef<HTMLDivElement | null>(null);
+   177→  const [status, setStatus] = React.useState<"loading" | "ready" | "error">("loading");
+   178→  const [errMsg, setErrMsg] = React.useState<string | null>(null);
+   179→  const [attempt, setAttempt] = React.useState(0);
+   180→
+   181→  const [stats, setStats] = React.useState<{ wells: number; zones: number } | null>(null);
+   182→  const [selected, setSelected] = React.useState<SelectedWell | null>(null);
+   183→  const [layers, setLayers] = React.useState({ formations: true, offsets: true, planned: true, zones: true });
+   184→  const [slicePct, setSlicePct] = React.useState(100);
+   185→
+   186→  const groupsRef = React.useRef<Partial<Record<"formations" | "offsets" | "planned" | "zones", ThreeNS.Group>>>({});
+   187→  const recordsRef = React.useRef<WellRecord[]>([]);
+   188→  const horizonsRef = React.useRef<HorizonRecord[]>([]);
+   189→  const zonesArrRef = React.useRef<ZoneRecord[]>([]);
+   190→  const maxTdRef = React.useRef<number>(4200);
+   191→  const sliceFracRef = React.useRef(1);
+   192→  const dirtyRef = React.useRef(true);
+   193→  const resetCamRef = React.useRef(() => {});
+   194→
+   195→  // ---- Layer visibility toggle ----
+   196→  React.useEffect(() => {
+   197→    const g = groupsRef.current;
+   198→    if (g.formations) g.formations.visible = layers.formations;
+   199→    if (g.offsets) g.offsets.visible = layers.offsets;
+   200→    if (g.planned) g.planned.visible = layers.planned;
+   201→    if (g.zones) g.zones.visible = layers.zones;
+   202→  }, [layers]);
+   203→
+   204→  // ---- Depth slice request (applied once inside render loop) ----
+   205→  React.useEffect(() => {
+   206→    sliceFracRef.current = Math.max(0.02, slicePct / 100);
+   207→    dirtyRef.current = true;
+   208→  }, [slicePct]);
+   209→
+   210→  // ---- Scene lifecycle ----
+   211→  React.useEffect(() => {
+   212→    let disposed = false;
+   213→    let teardown: (() => void) | null = null;
+   214→    let cleanErr: string | null = null;
+   215→
+   216→    (async () => {
+   217→      try {
+   218→        // 1 · data first so the scene builds in one pass
+   219→        const [mapRes, zoneRes] = await Promise.all([
+   220→          api.get<MapResponse>("/api/map/wells"),
+   221→          api.get<{ zones: ZoneRow[] }>("/api/risk-zones?fieldCode=FIELD_ALPHA"),
+   222→        ]);
+   223→        if (disposed) return;
+   224→
+   225→        const markers = mapRes.markers ?? [];
+   226→        const zonesAll = zoneRes.zones ?? [];
+   227→        if (markers.length === 0) {
+   228→          setStats({ wells: 0, zones: zonesAll.length });
+   229→          setStatus("ready");
+   230→          return;
+   231→        }
+   232→
+   233→        // 2 · heavy modules (dynamic import keeps three out of the initial bundle)
+   234→        const THREE = await import("three");
+   235→        const controlsMod = await import("three/examples/jsm/controls/OrbitControls.js");
+   236→        if (disposed || !hostRef.current) return;
+   237→
+   238→        // WebGL capability probe → friendly fallback
+   239→        const probe = document.createElement("canvas");
+   240→        const gl = probe.getContext("webgl2") || probe.getContext("webgl") || probe.getContext("experimental-webgl");
+   241→        if (!gl) throw Object.assign(new Error("WebGL is unavailable in this browser — the 3D theater needs hardware-accelerated rendering."), { fatal: true });
+   242→
+   243→        // ---- geometry helper: lat/lng → scene XZ with radial compression past 6 km ----
+   244→        const alphaMarkers = markers.filter((m) => m.type !== "PLANNED");
+   245→        const latC = alphaMarkers.reduce((s, m) => s + m.latitude, 0) / Math.max(1, alphaMarkers.length);
+   246→        const lngC = alphaMarkers.reduce((s, m) => s + m.longitude, 0) / Math.max(1, alphaMarkers.length);
+   247→        const toXZ = (lat: number, lng: number): { x: number; z: number } => {
+   248→          let vx = (lat - latC) * KM_PER_DEG_LAT;
+   249→          let vz = (lng - lngC) * KM_PER_DEG_LAT * Math.cos((latC * Math.PI) / 180);
+   250→          const r = Math.hypot(vx, vz);
+   251→          const R0 = 6;
+   252→          if (r > R0 && r > 0) { // fisheye compression keeps far fields visible without flattening Field Alpha detail
+   253→            const s = (R0 + (r - R0) * 0.32) / r;
+   254→            vx *= s; vz *= s;
+   255→          }
+   256→          return { x: vx * UNITS_PER_KM, z: vz * UNITS_PER_KM };
+   257→        };
+   258→
+   259→        // ---- renderer / scene / camera ----
+   260→        const host = hostRef.current;
+   261→        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+   262→        renderer.setClearColor(BG_COLOR, 1);
+   263→        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+   264→        renderer.setSize(host.clientWidth || 800, host.clientHeight || 520, false);
+   265→        renderer.domElement.style.display = "block";
+   266→        renderer.domElement.style.width = "100%";
+   267→        renderer.domElement.style.height = "100%";
+   268→        host.appendChild(renderer.domElement);
+   269→
+   270→        const scene = new THREE.Scene();
+   271→        scene.fog = new THREE.FogExp2(BG_COLOR, 0.0085);
+   272→
+   273→        const camera = new THREE.PerspectiveCamera(52, (host.clientWidth || 800) / (host.clientHeight || 520), 0.5, 700);
+   274→        camera.position.set(34, 24, 48);
+   275→
+   276→        const controls = new controlsMod.OrbitControls(camera, renderer.domElement);
+   277→        controls.enableDamping = true;
+   278→        controls.dampingFactor = 0.08;
+   279→        controls.minDistance = 10;
+   280→        controls.maxDistance = 220;
+   281→        controls.maxPolarAngle = Math.PI * 0.53;
+   282→        controls.target.set(0, -14, 0);
+   283→        resetCamRef.current = () => controls.reset();
+   284→        controls.update();
+   285→
+   286→        // ---- faint ground grid ----
+   287→        const grid = new THREE.GridHelper(150, 30, 0x1d4062, 0x132e49);
+   288→        const gridMat = grid.material as ThreeNS.Material;
+   289→        gridMat.transparent = true;
+   290→        gridMat.opacity = 0.32;
+   291→        scene.add(grid);
+   292→
+   293→        // ---- orientation ambient + key light ----
+   294→        scene.add(new THREE.AmbientLight(0x9fc7ff, 0.55));
+   295→        const keyLight = new THREE.DirectionalLight(0xbfe3ff, 0.7);
+   296→        keyLight.position.set(24, -8, 18);
+   297→        scene.add(keyLight);
+   298→
+   299→        // ---- surface footprint extent drives formation plate sizing ----
+   300→        let maxXY = 12;
+   301→        for (const m of markers) { const p = toXZ(m.latitude, m.longitude); maxXY = Math.max(maxXY, Math.abs(p.x), Math.abs(p.z)); }
+   302→        const plateSize = Math.min(150, Math.max(56, (maxXY + 16) * 2));
+   303→
+   304→        // ---- groups ----
+   305→        const formationsGroup = new THREE.Group();
+   306→        const offsetsGroup = new THREE.Group();
+   307→        const plannedGroup = new THREE.Group();
+   308→        const zonesGroup = new THREE.Group();
+   309→        scene.add(formationsGroup, offsetsGroup, plannedGroup, zonesGroup);
+   310→        groupsRef.current.formations = formationsGroup;
+   311→        groupsRef.current.offsets = offsetsGroup;
+   312→        groupsRef.current.planned = plannedGroup;
+   313→        groupsRef.current.zones = zonesGroup;
+   314→        formationsGroup.visible = layers.formations;
+   315→        offsetsGroup.visible = layers.offsets;
+   316→        plannedGroup.visible = layers.planned;
+   317→        zonesGroup.visible = layers.zones;
+   318→
+   319→        // ---- formation strata plates + boundary rings ----
+   320→        const horizonRecords: HorizonRecord[] = [];
+   321→        for (const [name, top, colorHex] of LAYERS) {
+   322→          const y = -top / 100;
+   323→          const planeGeom = new THREE.PlaneGeometry(plateSize, plateSize);
+   324→          const planeMat = new THREE.MeshBasicMaterial({
+   325→            color: new THREE.Color(colorHex), transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false,
+   326→          });
+   327→          const plane = new THREE.Mesh(planeGeom, planeMat);
+   328→          plane.rotation.x = -Math.PI / 2;
+   329→          plane.position.y = y;
+   330→          plane.userData = { name, top };
+   331→          formationsGroup.add(plane);
+   332→
+   333→          const ring = new THREE.LineSegments(
+   334→            new THREE.EdgesGeometry(planeGeom),
+   335→            new THREE.LineBasicMaterial({ color: new THREE.Color(colorHex), transparent: true, opacity: 0.35 }),
+   336→          );
+   337→          ring.position.y = y;
+   338→          formationsGroup.add(ring);
+   339→
+   340→          // tiny horizon tag at plate corner
+   341→          const tagTex = makeLabelTexture(THREE, name.split(" ")[0].toUpperCase(), colorHex);
+   342→          const tagMat = new THREE.SpriteMaterial({ map: tagTex, transparent: true, opacity: 0.8, depthTest: false });
+   343→          const tag = new THREE.Sprite(tagMat);
+   344→          const tx = -plateSize / 2 + 4.5;
+   345→          const tz = plateSize / 2 - 3.4;
+   346→          tag.position.set(tx, y - 0.6, tz);
+   347→          tag.scale.set(4.6, 1.35, 1);
+   348→          formationsGroup.add(tag);
+   349→          tag.userData.texture = tagTex;
+   350→
+   351→          horizonRecords.push({ top, plane, ring });
+   352→        }
+   353→        horizonsRef.current = horizonRecords;
+   354→
+   355→        // ---- trajectories ----
+   356→        recordsRef.current = [];
+   357→        maxTdRef.current = 2000;
+   358→        const plannedMarker = markers.find((m) => m.type === "PLANNED" || (mapRes.plannedWell && m.code === mapRes.plannedWell.code));
+   359→
+   360→        let wi = 0;
+   361→        for (const m of markers) {
+   362→          const isPlanned = m.type === "PLANNED";
+   363→          const surf = toXZ(m.latitude, m.longitude);
+   364→          const dirRad = Math.atan2(surf.x, surf.z) + (((wi * 137.508) % 360) - 60) * (Math.PI / 180) * 0.28;
+   365→          const td = m.tdM ?? 3200;
+   366→          maxTdRef.current = Math.max(maxTdRef.current, td);
+   367→
+   368→          const pts = buildTrajectory(td, isPlanned ? (m.deviationType ?? "J") : (m.deviationType ?? "VERTICAL"), dirRad);
+   369→          const lineColorCss = isPlanned ? PLANNED_COLOR : riskColor(m.riskLevel);
+   370→          const geometry = new THREE.BufferGeometry();
+   371→          const buf = new Float32Array(pts.length * 3);
+   372→          for (let i = 0; i < pts.length; i++) {
+   373→            buf[i * 3] = surf.x + pts[i].x;
+   374→            buf[i * 3 + 1] = -(pts[i].md / 100);
+   375→            buf[i * 3 + 2] = surf.z + pts[i].z;
+   376→          }
+   377→          geometry.setAttribute("position", new THREE.BufferAttribute(buf, 3));
+   378→          geometry.setDrawRange(0, pts.length);
+   379→
+   380→          const material = new THREE.LineBasicMaterial({ color: new THREE.Color(lineColorCss), transparent: !isPlanned, opacity: isPlanned ? 1 : 0.92 });
+   381→          const line = new THREE.Line(geometry, material);
+   382→          const targetGroup = isPlanned ? plannedGroup : offsetsGroup;
+   383→
+   384→          if (isPlanned) {
+   385→            // doubled stroke → thicker silhouette for the star of the show
+   386→            const ghost = new THREE.Line(
+   387→              geometry.clone(),
+   388→              new THREE.LineBasicMaterial({ color: new THREE.Color(lineColorCss), transparent: true, opacity: 0.32 }),
+   389→            );
+   390→            targetGroup.add(ghost);
+   391→          }
+   392→          targetGroup.add(line);
+   393→
+   394→          // TD billboard with well-code label
+   395→          const tex = makeLabelTexture(THREE, m.code, lineColorCss);
+   396→          const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+   397→          const last = pts[pts.length - 1];
+   398→          sprite.position.set(surf.x + last.x, -(last.md / 100) - 1.1, surf.z + last.z);
+   399→          sprite.scale.set(isPlanned ? 5.6 : 4.4, isPlanned ? 1.7 : 1.35, 1);
+   400→          sprite.userData = { wellKey: m.code, texture: tex };
+   401→          targetGroup.add(sprite);
+   402→
+   403→          recordsRef.current.push({
+   404→            well: m, planned: isPlanned, line, sprite,
+   405→            geometry, base: pts, sx: surf.x, sz: surf.z, dirRad,
+   406→          });
+   407→
+   408→          // pulsing point light riding the planned TD
+   409→          if (isPlanned) {
+   410→            const glow = new THREE.PointLight(0x38bdf8, 2.4, 46, 2);
+   411→            glow.position.copy(sprite.position);
+   412→            plannedGroup.add(glow);
+   413→            sprite.userData.glow = glow;
+   414→          }
+   415→          wi++;
+   416→        }
+   417→
+   418→        // ---- risk-zone glow cylinders (FIELD_ALPHA) ----
+   419→        const plannedPos: { x: number; z: number } | null =
+   420→          mapRes.plannedWell ? toXZ(mapRes.plannedWell.latitude, mapRes.plannedWell.longitude) : null;
+   421→
+   422→        const zoneRecords: ZoneRecord[] = [];
+   423→        zonesAll.forEach((z, zi) => {
+   424→          const anchorLat = z.lat ?? mapRes.plannedWell?.latitude ?? latC;
+   425→          const anchorLng = z.lng ?? mapRes.plannedWell?.longitude ?? lngC;
+   426→          const p = toXZ(anchorLat, anchorLng);
+   427→          const jitter = ((zi % 3) - 1) * 2.4; // zones anchored on the pad spread out slightly to avoid full overlap
+   428→          const h = Math.max(1.2, (z.depthToM - z.depthFromM) / 100);
+   429→          const yc = -((z.depthFromM + z.depthToM) / 2) / 100;
+   430→          const radius = Math.max(3.2, Math.min(8.5, (z.radiusM ? z.radiusM / 1400 : 5) + (zi % 2) * 0.8));
+   431→          const geom = new THREE.CylinderGeometry(radius, radius * 0.94, h, 28, 1, true);
+   432→          const mat = new THREE.MeshBasicMaterial({
+   433→            color: riskColor(z.severity),
+   434→            transparent: true,
+   435→            opacity: 0.14,
+   436→            side: THREE.DoubleSide,
+   437→            depthWrite: false,
+   438→            blending: THREE.AdditiveBlending,
+   439→          });
+   440→          const cyl = new THREE.Mesh(geom, mat);
+   441→          cyl.position.set((plannedPos?.x ?? p.x) * 0.25 + p.x * 0.75 + jitter, yc, (plannedPos?.z ?? p.z) * 0.25 + p.z * 0.75 + jitter);
+   442→          cyl.userData.zoneLabel = `${z.riskType} ${z.depthFromM}–${z.depthToM}m`;
+   443→          zonesGroup.add(cyl);
+   444→
+   445→          // cap ring at zone top
+   446→          const capRing = new THREE.LineLoop(
+   447→            new THREE.BufferGeometry().setFromPoints(
+   448→              Array.from({ length: 33 }, (_, a) => {
+   449→                const t = (a / 32) * Math.PI * 2;
+   450→                return new THREE.Vector3(cyl.position.x + Math.cos(t) * radius, z.depthFromM / -100, cyl.position.z + Math.sin(t) * radius);
+   451→              }),
+   452→            ),
+   453→            new THREE.LineBasicMaterial({ color: riskColor(z.severity), transparent: true, opacity: 0.5 }),
+   454→          );
+   455→          zonesGroup.add(capRing);
+   456→          zoneRecords.push({ zone: z, mesh: cyl, capRing });
+   457→        });
+   458→        zonesArrRef.current = zoneRecords;
+   459→
+   460→        setStats({ wells: markers.length, zones: zonesAll.length });
+   461→
+   462→        // ---- depth slicing (camera-independent clip via draw ranges) ----
+   463→        const applyClips = () => {
+   464→          const thrMd = sliceFracRef.current * maxTdRef.current;
+   465→          for (const rec of recordsRef.current) {
+   466→            const posAttr = rec.geometry.getAttribute("position") as ThreeNS.BufferAttribute;
+   467→            const arr = posAttr.array as Float32Array;
+   468→            const base = rec.base;
+   469→            let count = 0;
+   470→            for (let i = 0; i < base.length; i++) {
+   471→              const pt = base[i];
+   472→              if (pt.md <= thrMd) {
+   473→                arr[count * 3] = rec.sx + pt.x;
+   474→                arr[count * 3 + 1] = -(pt.md / 100);
+   475→                arr[count * 3 + 2] = rec.sz + pt.z;
+   476→                count++;
+   477→              } else {
+   478→                const prev = base[i - 1];
+   479→                if (prev) {
+   480→                  const f = (thrMd - prev.md) / (pt.md - prev.md);
+   481→                  arr[count * 3] = rec.sx + prev.x + (pt.x - prev.x) * f;
+   482→                  arr[count * 3 + 1] = -(thrMd / 100);
+   483→                  arr[count * 3 + 2] = rec.sz + prev.z + (pt.z - prev.z) * f;
+   484→                  count++;
+   485→                }
+   486→                break;
+   487→              }
+   488→            }
+   489→            posAttr.needsUpdate = true;
+   490→            rec.geometry.setDrawRange(0, count);
+   491→            rec.line.visible = count >= 2;
+   492→            if (rec.sprite) rec.sprite.visible = rec.well.tdM != null && rec.well.tdM <= thrMd;
+   493→          }
+   494→          for (const hz of horizonsRef.current) {
+   495→            const v = hz.top <= thrMd;
+   496→            hz.plane.visible = v;
+   497→            hz.ring.visible = v;
+   498→          }
+   499→          for (const zr of zonesArrRef.current) {
+   500→            const zv = zr.zone.depthFromM <= thrMd;
+   501→            zr.mesh.visible = zv;
+   502→            zr.capRing.visible = zv;
+   503→          }
+   504→        };
+   505→
+   506→        dirtyRef.current = true;
+   507→
+   508→        // ---- interaction: click TD labels ----
+   509→        const raycaster = new THREE.Raycaster();
+   510→        const pointer = new THREE.Vector2();
+   511→        const byKey = new Map<string, SelectedWell>();
+   512→        for (const rec of recordsRef.current) {
+   513→          byKey.set(rec.well.code, {
+   514→            code: rec.well.code, name: rec.well.name, fieldName: rec.well.fieldName,
+   515→            tdM: rec.well.tdM ?? 0, riskLevel: rec.well.riskLevel,
+   516→            deviationType: (rec.well.deviationType ?? "VERTICAL").toUpperCase(),
+   517→            distanceKm: rec.well.distanceToPlannedKm, eventCount: rec.well.eventCount, nptHours: rec.well.nptHours,
+   518→          });
+   519→        }
+   520→        let downAt: { x: number; y: number } | null = null;
+   521→        const onDown = (ev: PointerEvent) => { downAt = { x: ev.clientX, y: ev.clientY }; };
+   522→        const onUp = (ev: PointerEvent) => {
+   523→          if (!downAt) return;
+   524→          const moved = Math.hypot(ev.clientX - downAt.x, ev.clientY - downAt.y);
+   525→          downAt = null;
+   526→          if (moved > 5) return; // orbit drag, not a pick
+   527→          const rect = renderer.domElement.getBoundingClientRect();
+   528→          pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+   529→          pointer.y = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
+   530→          raycaster.setFromCamera(pointer, camera);
+   531→          const sprites: ThreeNS.Object3D[] = [];
+   532→          for (const rec of recordsRef.current) if (rec.sprite && rec.sprite.visible) sprites.push(rec.sprite);
+   533→          const hit = raycaster.intersectObjects(sprites, false)[0];
+   534→          if (hit) {
+   535→            const key = hit.object.userData?.wellKey;
+   536→            if (typeof key === "string" && byKey.has(key)) setSelected(byKey.get(key)!);
+   537→          } else {
+   538→            setSelected(null);
+   539→          }
+   540→        };
+   541→        renderer.domElement.addEventListener("pointerdown", onDown);
+   542→        renderer.domElement.addEventListener("pointerup", onUp);
+   543→
+   544→        // ---- resize ----
+   545→        const resize = () => {
+   546→          if (!host) return;
+   547→          const w = host.clientWidth || 800;
+   548→          const hgt = host.clientHeight || 520;
+   549→          camera.aspect = w / hgt;
+   550→          camera.updateProjectionMatrix();
+   551→          renderer.setSize(w, hgt, false);
+   552→        };
+   553→        const ro = new ResizeObserver(resize);
+   554→        ro.observe(host);
+   555→
+   556→        // ---- animation loop ----
+   557→        const clock = new THREE.Clock();
+   558→        let frameId = 0;
+   559→        const loop = () => {
+   560→          frameId = requestAnimationFrame(loop);
+   561→          const t = clock.getElapsedTime();
+   562→          if (dirtyRef.current) { dirtyRef.current = false; applyClips(); }
+   563→          // planned-well pulse: label breathing + light intensity surge
+   564→          for (const rec of recordsRef.current) {
+   565→            if (!rec.planned && rec.sprite) continue;
+   566→            if (!rec.sprite) continue;
+   567→            const glow = rec.sprite.userData.glow as ThreeNS.PointLight | undefined;
+   568→            const pulse = 1 + Math.sin(t * 2.6) * 0.09;
+   569→            rec.sprite.scale.set(5.6 * pulse, 1.7 * pulse, 1);
+   570→            if (glow) glow.intensity = 2.2 + Math.sin(t * 3.1) * 1.1;
+   571→          }
+   572→          controls.update();
+   573→          renderer.render(scene, camera);
+   574→        };
+   575→        loop();
+   576→
+   577→        setStatus("ready");
+   578→
+   579→        // ---- teardown ----
+   580→        teardown = () => {
+   581→          cancelAnimationFrame(frameId);
+   582→          ro.disconnect();
+   583→          renderer.domElement.removeEventListener("pointerdown", onDown);
+   584→          renderer.domElement.removeEventListener("pointerup", onUp);
+   585→          controls.dispose();
+   586→          scene.traverse((obj) => {
+   587→            const anyObj = obj as unknown as { geometry?: { dispose(): void }; material?: ThreeNS.Material | ThreeNS.Material[]; userData: Record<string, unknown> };
+   588→            anyObj.geometry?.dispose?.();
+   589→            const mats = Array.isArray(anyObj.material) ? anyObj.material : anyObj.material ? [anyObj.material] : [];
+   590→            for (const mm of mats) {
+   591→              const mat = mm as unknown as { dispose?: () => void; map?: { dispose(): void } | null };
+   592→              mat.map?.dispose?.();
+   593→              mat.dispose?.();
+   594→            }
+   595→            const nestedTex = anyObj.userData?.texture;
+   596→            if (nestedTex && typeof (nestedTex as ThreeNS.Texture).dispose === "function") (nestedTex as ThreeNS.Texture).dispose();
+   597→          });
+   598→          renderer.dispose();
+   599→          if (renderer.domElement.parentElement === host) host.removeChild(renderer.domElement);
+   600→          groupsRef.current = {};
+   601→          recordsRef.current = [];
+   602→          horizonsRef.current = [];
+   603→          zonesArrRef.current = [];
+   604→        };
+   605→      } catch (err) {
+   606→        cleanErr = err instanceof Error ? err.message : "The 3D scene failed to initialize.";
+   607→        if (!disposed) { setErrMsg(cleanErr); setStatus("error"); }
+   608→      }
+   609→    })().catch(() => { /* handled above */ });
+   610→
+   611→    return () => {
+   612→      disposed = true;
+   613→      if (teardown) teardown();
+   614→    };
+   615→  }, [attempt]); // rebuilds only when the user retries after an error
+   616→
+   617→  const thresholdMd = Math.round((slicePct / 100) * maxTdRef.current);
+   618→
+   619→  return (
+   620→    <div className="space-y-4 fade-up">
+   621→      <PageHeader
+   622→        title="3D Subsurface Theater"
+   623→        description="Procedural J-curve trajectories, stratigraphic staging and FIELD_ALPHA hazard columns — orbit, slice and inspect the offset picture around the planned well."
+   624→        breadcrumbs={[{ label: "Home", href: "#" }, { label: "App", href: "#/app/dashboard" }, { label: "Visualization 3D" }]}
+   625→        actions={
+   626→          <>
+   627→            <Badge variant="outline" className="gap-1 text-[10px]"><Boxes className="h-3 w-3" />three.js WebGL</Badge>
+   628→            <Button variant="outline" size="sm" onClick={() => resetCamRef.current()}>
+   629→              <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Reset view
+   630→            </Button>
+   631→          </>
+   632→        }
+   633→      />
+   634→
+   635→      <div className="grid xl:grid-cols-[1fr_268px] gap-4 items-start">
+   636→        {/* ---------- Stage ---------- */}
+   637→        <div className="relative glass-panel rounded-xl overflow-hidden min-h-[560px]" style={{ background: BG_COLOR }}>
+   638→          <div ref={hostRef} className="absolute inset-0" aria-label="Three-dimensional subsurface visualization canvas" role="application" />
+   639→
+   640→          {/* hint chip */}
+   641→          <div className="absolute left-3 top-3 flex flex-wrap gap-1.5 pointer-events-none">
+   642→            <span className="glass-strong rounded-md px-2 py-1 text-[10px] text-muted-foreground inline-flex items-center gap-1">
+   643→              <MousePointerClick className="h-3 w-3" /> Click a TD label to inspect
+   644→            </span>
+   645→            <span className="glass-strong rounded-md px-2 py-1 text-[10px] text-muted-foreground">Drag to orbit · scroll to zoom</span>
+   646→          </div>
+   647→
+   648→          {/* legend */}
+   649→          <div className="absolute left-3 bottom-3 glass-strong rounded-lg px-2.5 py-2 pointer-events-none">
+   650→            <p className="text-[9px] uppercase tracking-wider text-muted-foreground mb-1">Risk edge</p>
+   651→            <div className="flex gap-2">
+   652→              {(["LOW", "MEDIUM", "HIGH", "CRITICAL"] as const).map((lv) => (
+   653→                <span key={lv} className="inline-flex items-center gap-1 text-[9.5px] text-muted-foreground">
+   654→                  <span className="h-1.5 w-3 rounded-full" style={{ background: riskColor(lv) }} />{lv}
+   655→                </span>
+   656→              ))}
+   657→              <span className="inline-flex items-center gap-1 text-[9.5px]" style={{ color: PLANNED_COLOR }}>
+   658→                <span className="h-1.5 w-3 rounded-full" style={{ background: PLANNED_COLOR }} />W-501
+   659→              </span>
+   660→            </div>
+   661→          </div>
+   662→
+   663→          {/* selection HUD */}
+   664→          {selected && (
+   665→            <div className="absolute right-3 top-3 w-[250px] glass-strong rounded-xl border border-border/70 overflow-hidden fade-up">
+   666→              <div className="flex items-center gap-2 px-3 py-2 border-b border-border/60">
+   667→                <Crosshair className="h-3.5 w-3.5 shrink-0" style={{ color: selected.riskLevel ? riskColor(selected.riskLevel) : PLANNED_COLOR }} />
+   668→                <p className="mono-num text-sm font-bold">{selected.code}</p>
+   669→                <button className="ml-auto text-muted-foreground hover:text-foreground transition-colors" onClick={() => setSelected(null)} aria-label="Close inspector">
+   670→                  <X className="h-3.5 w-3.5" />
+   671→                </button>
+   672→              </div>
+   673→              <dl className="px-3 py-2 space-y-1.5 text-[11px]">
+   674→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Surface name</dt><dd className="truncate max-w-[130px]">{selected.name}</dd></div>
+   675→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Field</dt><dd>{selected.fieldName}</dd></div>
+   676→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">TD</dt><dd className="mono-num">{fmtNum(selected.tdM)} m · {fmtNum(mToFt(selected.tdM))} ft</dd></div>
+   677→                <div className="flex justify-between gap-2 items-center"><dt className="text-muted-foreground">Risk level</dt><dd><Badge variant="secondary" style={{ borderColor: riskColor(selected.riskLevel), color: riskColor(selected.riskLevel), backgroundColor: "transparent" }} className="text-[9.5px] h-4">{selected.riskLevel}</Badge></dd></div>
+   678→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Deviation</dt><dd className="mono-num">{selected.deviationType}</dd></div>
+   679→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">To W-501</dt><dd className="mono-num">{selected.distanceKm != null ? `${selected.distanceKm.toFixed(2)} km` : "—"}</dd></div>
+   680→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Events / NPT</dt><dd className="mono-num">{selected.eventCount} · {fmtNum(selected.nptHours)} h</dd></div>
+   681→              </dl>
+   682→              <div className="px-3 pb-2.5">
+   683→                <Button size="sm" variant="outline" className="w-full h-7 text-[11px]" onClick={() => navigateTo(`/app/well-intelligence?well=${selected.code}`)}>
+   684→                  View well profile <ChevronRight className="h-3.5 w-3.5 ml-0.5" />
+   685→                </Button>
+   686→              </div>
+   687→            </div>
+   688→          )}
+   689→
+   690→          {/* loading overlay */}
+   691→          {status === "loading" && (
+   692→            <div className="absolute inset-0 grid place-items-center bg-background/70 z-10">
+   693→              <div className="text-center space-y-2">
+   694→                <Boxes className="h-8 w-8 mx-auto text-cyan-300 animate-pulse" />
+   695→                <p className="text-xs text-muted-foreground">Assembling subsurface theatre…</p>
+   696→                <StateBlock kind="loading" className="w-64 mt-2" />
+   697→              </div>
+   698→            </div>
+   699→          )}
+   700→
+   701→          {/* no-data overlay */}
+   702→          {status === "ready" && (stats?.wells ?? 0) === 0 && (
+   703→            <div className="absolute inset-0 grid place-items-center bg-background/80 z-10 p-6">
+   704→              <StateBlock kind="empty" title="No wells to plot" message="The workspace has no mapped wells yet." />
+   705→            </div>
+   706→          )}
+   707→
+   708→          {/* error fallback */}
+   709→          {status === "error" && (
+   710→            <div className="absolute inset-0 grid place-items-center bg-background/80 z-10 p-6">
+   711→              <StateBlock
+   712→                kind="error"
+   713→                title="3D engine unavailable"
+   714→                message={errMsg ?? "WebGL rendering could not start in this environment."}
+   715→                action={<Button size="sm" variant="outline" onClick={() => { setStatus("loading"); setAttempt((a) => a + 1); }}>Try again</Button>}
+   716→              />
+   717→            </div>
+   718→          )}
+   719→        </div>
+   720→
+   721→        {/* ---------- Control rail ---------- */}
+   722→        <div className="space-y-4">
+   723→          <Panel title="Scene stats" dense>
+   724→            <dl className="p-3.5 grid grid-cols-3 gap-2 text-center">
+   725→              <div>
+   726→                <dd className="mono-num text-lg font-bold leading-none">{stats?.wells ?? "—"}</dd>
+   727→                <dt className="text-[9.5px] uppercase tracking-wider text-muted-foreground mt-1">Wells plotted</dt>
+   728→              </div>
+   729→              <div>
+   730→                <dd className="mono-num text-lg font-bold leading-none text-gradient-cyan">{LAYERS.length}</dd>
+   731→                <dt className="text-[9.5px] uppercase tracking-wider text-muted-foreground mt-1">Horizons</dt>
+   732→              </div>
+   733→              <div>
+   734→                <dd className="mono-num text-lg font-bold leading-none">{stats?.zones ?? "—"}</dd>
+   735→                <dt className="text-[9.5px] uppercase tracking-wider text-muted-foreground mt-1">Risk zones</dt>
+   736→              </div>
+   737→            </dl>
+   738→          </Panel>
+   739→
+   740→          <Panel title="Layer visibility" subtitle="toggle scene groups live">
+   741→            <div className="space-y-2.5">
+   742→              {([
+   743→                ["formations", "Formation horizons", <Layers3 className="h-3.5 w-3.5" key="f" />],
+   744→                ["offsets", "Offset trajectories", <Route className="h-3.5 w-3.5" key="o" />],
+   745→                ["planned", `Planned well (${mapPlannedLabel()})`, <Radar className="h-3.5 w-3.5" key="p" />],
+   746→                ["zones", "Field Alpha risk zones", <Radar className="h-3.5 w-3.5 opacity-60" key="z" />],
+   747→              ] as Array<[keyof typeof layers, string, React.ReactNode]>).map(([key, label, icon]) => (
+   748→                <div key={key} className="flex items-center gap-2.5 rounded-lg border border-border/60 bg-secondary/25 px-3 py-2">
+   749→                  <Checkbox
+   750→                    id={`layer-${key}`}
+   751→                    checked={layers[key]}
+   752→                    onCheckedChange={(v) => setLayers((prev) => ({ ...prev, [key]: v === true }))}
+   753→                  />
+   754→                  <Label htmlFor={`layer-${key}`} className="flex items-center gap-1.5 text-[11.5px] font-normal cursor-pointer flex-1">
+   755→                    {icon}{label}
+   756→                  </Label>
+   757→                  <Eye className={`h-3 w-3 shrink-0 ${layers[key] ? "text-cyan-300" : "text-muted-foreground/40"}`} />
+   758→                </div>
+   759→              ))}
+   760→            </div>
+   761→          </Panel>
+   762→
+   763→          <Panel title="Depth slicing" subtitle="camera-independent clipping sweep">
+   764→            <div className="space-y-3">
+   765→              <Slider
+   766→                value={[slicePct]}
+   767→                min={0}
+   768→                max={100}
+   769→                step={1}
+   770→                onValueChange={(v) => setSlicePct(Array.isArray(v) ? (v[0] ?? 100) : 100)}
+   771→                aria-label="Depth slice percentage"
+   772→              />
+   773→              <div className="flex items-baseline justify-between">
+   774→                <p className="text-[10px] uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1"><Slice className="h-3 w-3" /> Cut at</p>
+   775→                <p className="mono-num text-sm font-semibold">{slicePct}% · {fmtNum(thresholdMd)} m <span className="text-muted-foreground font-normal">({fmtNum(mToFt(thresholdMd))} ft)</span></p>
+   776→              </div>
+   777→              <Button size="sm" variant="ghost" className="w-full h-7 text-[11px]" onClick={() => setSlicePct(100)}>Show full section</Button>
+   778→              <p className="text-[10px] text-muted-foreground leading-relaxed">
+   779→                Trajectories are re-ranged above the cut so deeper rows vanish progressively — horizons and hazard columns follow.
+   780→              </p>
+   781→            </div>
+   782→          </Panel>
+   783→
+   784→          <div className="rounded-xl border border-dashed border-border/60 px-3.5 py-2.5 text-[10px] text-muted-foreground leading-relaxed flex gap-2">
+   785→            <Info className="h-3 w-3 shrink-0 mt-0.5" />
+   786→            Trajectories are procedural idealisations (VERTICAL / J / S / HORIZONTAL families) coloured by historical risk posture over the {DEMO_DATA_NOTICE.toLowerCase()}
+   787→          </div>
+   788→        </div>
+   789→      </div>
+   790→    </div>
+   791→  );
+   792→
+   793→  function mapPlannedLabel(): string {
+   794→    return recordsRef.current.find((r) => r.planned)?.well.code ?? "W-501";
+   795→  }
+   796→}
+   797→
