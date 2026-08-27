@@ -83,6 +83,7 @@ model Well {
   fieldId         String
   type            String   // EXPLORATION | DEVELOPMENT | APPRAISAL | INJECTION | PLANNED
   status          String   // DRILLED | PLANNED | DRILLING | SUSPENDED
+  fluidType       String   @default("OIL") // OIL | GAS | CONDENSATE
   latitude        Float
   longitude       Float
   spudDate        DateTime?

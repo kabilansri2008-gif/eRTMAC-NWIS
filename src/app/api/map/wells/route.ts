@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
     });
 
     interface MapRow {
-      code: string; name: string; fieldName: string; type: string; status: string;
+      code: string; name: string; fieldName: string; type: string; status: string; fluidType: string;
       latitude: number; longitude: number; tdM: number; year: number;
       riskScore: number; riskLevel: string; deviationType: string;
       primaryFormation: string | null; eventCount: number; nptHours: number;
@@ -43,6 +43,7 @@ export async function GET(req: NextRequest) {
       fieldName: w.field.name,
       type: w.type,
       status: w.status,
+      fluidType: w.fluidType,
       latitude: w.latitude,
       longitude: w.longitude,
       tdM: w.tdM,

@@ -52,6 +52,31 @@ function embedText(text: string): string {
   return JSON.stringify(vec.map((v) => Math.round((v / norm) * 10000) / 10000));
 }
 
+// ---------- fluid type assignment (mirrors scripts/backfill-fluid.mjs) ----------
+function codeHash(code: string): number {
+  let h = 5381;
+  for (let i = 0; i < code.length; i++) h = ((h << 5) + h + code.charCodeAt(i)) >>> 0;
+  return h;
+}
+// Per-field multisets tuned to each real Indian basin's producing character:
+// Barmer = waxy oil · KG = gas/condensate · Cambay = oil + gas caps ·
+// Cauvery = mixed · Upper Assam = classic oil play.
+const FLUID_PATTERN: Record<string, string[]> = {
+  FIELD_ALPHA: ["OIL", "GAS", "OIL", "CONDENSATE", "OIL", "OIL", "OIL", "OIL", "OIL", "OIL"],
+  FIELD_BETA: ["GAS", "CONDENSATE", "GAS", "GAS", "OIL", "GAS", "CONDENSATE", "GAS", "GAS", "GAS"],
+  FIELD_GAMMA: ["OIL", "GAS", "OIL", "CONDENSATE", "OIL", "GAS", "OIL", "GAS", "OIL", "OIL"],
+  FIELD_DELTA: ["OIL", "GAS", "OIL", "CONDENSATE", "OIL", "GAS", "OIL", "GAS", "OIL", "OIL"],
+  FIELD_OMEGA: ["OIL", "GAS", "OIL", "CONDENSATE", "OIL", "OIL", "OIL", "OIL", "GAS", "OIL"],
+};
+const fluidSeqByField = new Map<string, number>();
+function fluidFor(fieldCode: string, code: string): string {
+  if (code === "W-501") return "OIL";
+  const pattern = FLUID_PATTERN[fieldCode] ?? FLUID_PATTERN.FIELD_ALPHA;
+  const i = fluidSeqByField.get(fieldCode) ?? 0;
+  fluidSeqByField.set(fieldCode, i + 1);
+  return pattern[(i + (codeHash(fieldCode) % pattern.length)) % pattern.length];
+}
+
 // ---------- geo helper ----------
 const KM_PER_DEG_LAT = 111.32;
 function placeAt(centerLat: number, centerLng: number, km: number, bearingDeg: number): { lat: number; lng: number } {
@@ -296,6 +321,7 @@ async function main() {
       plannedDepthM: planned.tdM,
       plannedFormation: "Zubair Sandstone",
       deviationType: "J",
+      fluidType: "OIL",
       year: 2025,
       isPlanned: true,
       notes: "Planned exploratory appraisal well — NWIS flagship demo well.",
@@ -345,6 +371,7 @@ async function main() {
         fieldId: field.id,
         type: spec.fieldCode === "FIELD_OMEGA" ? "DEVELOPMENT" : pick(["DEVELOPMENT", "EXPLORATION", "APPRAISAL"]),
         status: "DRILLED",
+        fluidType: fluidFor(spec.fieldCode, spec.code),
         latitude: lat,
         longitude: lng,
         spudDate: spud,
