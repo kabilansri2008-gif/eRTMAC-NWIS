@@ -351,3 +351,48 @@
 .nwis-landmark .lm-popup { font-size: 11px; line-height: 1.5; max-width: 240px; }
 /* Hide landmark labels when zoomed far out to avoid clutter */
 .nwis-map .leaflet-zoom-animated .lm-label { transition: opacity 0.2s ease; }
+
+/* ---- GeoScout scout pin (map click-to-scan) ---- */
+.nwis-scout { pointer-events: none; }
+.nwis-scout .scout-pin {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; align-items: center; justify-content: center;
+}
+.nwis-scout .scout-cross {
+  width: 14px; height: 14px; border-radius: 9999px;
+  border: 2px solid #fbbf24; background: rgb(251 191 36 / 25%);
+  box-shadow: 0 0 10px 2px rgb(251 191 36 / 55%);
+  position: relative;
+}
+.nwis-scout .scout-cross::before,
+.nwis-scout .scout-cross::after {
+  content: ""; position: absolute; background: #fde68a;
+}
+.nwis-scout .scout-cross::before { left: 50%; top: -6px; bottom: -6px; width: 1.5px; transform: translateX(-50%); }
+.nwis-scout .scout-cross::after { top: 50%; left: -6px; right: -6px; height: 1.5px; transform: translateY(-50%); }
+.nwis-scout .scout-ring {
+  position: absolute; width: 14px; height: 14px; border-radius: 9999px;
+  border: 2px solid rgb(251 191 36 / 80%);
+  animation: scout-ping 1.9s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes scout-ping {
+  0% { transform: scale(1); opacity: 0.9; }
+  75%, 100% { transform: scale(3.4); opacity: 0; }
+}
+/* "Scan nearby wells" action inside landmark popups */
+.lm-scout-btn {
+  margin-top: 6px; display: inline-flex; align-items: center; gap: 5px;
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.02em;
+  color: #fbbf24; background: rgb(251 191 36 / 10%);
+  border: 1px solid rgb(251 191 36 / 40%); border-radius: 6px;
+  padding: 3px 8px; cursor: pointer; transition: background 0.15s ease;
+}
+.lm-scout-btn:hover { background: rgb(251 191 36 / 22%); }
+.light .lm-scout-btn { color: oklch(0.5 0.12 70); border-color: rgb(180 120 20 / 45%); }
+.light .lm-scout-btn:hover { background: rgb(251 191 36 / 20%); }
+/* permanent "★ NN% Similar" label on the best comparable well */
+.nwis-map .well-label.scout-best-label {
+  color: oklch(0.86 0.13 165);
+  text-shadow: 0 0 6px rgb(52 211 153 / 70%), 0 1px 3px rgb(0 0 0 / 85%);
+}
+.light .nwis-map .well-label.scout-best-label { color: oklch(0.42 0.11 160); text-shadow: 0 1px 2px rgb(255 255 255 / 95%); }

@@ -5,12 +5,12 @@ import dynamicImport from "next/dynamic";
 import { toast } from "sonner";
 import {
   Radar, Crosshair, ArrowUpRight, GitCompareArrows, Bot, FileStack, Activity,
-  GaugeCircle, MapPin, CalendarDays, Layers3, Route, Loader2, X,
+  GaugeCircle, MapPin, CalendarDays, Layers3, Route, Loader2, X, Radar as ScoutRadar,
 } from "lucide-react";
 import { PageHeader, RiskChip, AILabel, StateBlock, riskColor } from "@/components/shared/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,8 @@ import { api, fmtNum, mToFt } from "@/components/shared/api";
 import { navigateTo, useHashRoute } from "@/components/shared/router";
 import { useApp } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { ScoutPanel, ScoutSummaryLine, type ScoutData } from "@/components/views/map/scout-sidebar";
+import type { ScoutWellInfo } from "@/components/shared/nwis-map";
 
 const NwisMap = dynamicImport(() => import("@/components/shared/nwis-map").then((m) => m.NwisMap), {
   ssr: false,
@@ -26,7 +28,7 @@ const NwisMap = dynamicImport(() => import("@/components/shared/nwis-map").then(
 });
 
 interface Marker {
-  code: string; name: string; fieldName: string; type: string; status: string;
+  code: string; name: string; fieldName: string; type: string; status: string; fluidType: string;
   latitude: number; longitude: number; tdM: number; year: number;
   riskScore: number; riskLevel: string; deviationType: string;
   primaryFormation: string | null; eventCount: number; nptHours: number;
@@ -85,6 +87,14 @@ export default function WellMapView() {
   const [selected, setSelected] = React.useState<string | null>(null);
   const [detail, setDetail] = React.useState<WellDetailLite | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
+
+  // GeoScout — click-to-pin nearby wells explorer
+  const [scoutPin, setScoutPin] = React.useState<{ lat: number; lng: number } | null>(null);
+  const [scoutRadius, setScoutRadius] = React.useState(100);
+  const [scoutFluid, setScoutFluid] = React.useState("ALL");
+  const [scoutData, setScoutData] = React.useState<ScoutData | null>(null);
+  const [scoutLoading, setScoutLoading] = React.useState(false);
+  const [scoutSheetOpen, setScoutSheetOpen] = React.useState(false);
 
   const loadMap = React.useCallback(async () => {
     setLoading(true);
@@ -152,6 +162,53 @@ export default function WellMapView() {
       .catch((err) => { toast.error("Well details failed", { description: err instanceof Error ? err.message : "" }); setSelected(null); })
       .finally(() => setDetailLoading(false));
   }, [selected]);
+
+  // GeoScout proximity scan (debounced so slider drags & pin nudges don't storm the API)
+  React.useEffect(() => {
+    if (!scoutPin) { setScoutData(null); return; }
+    let cancelled = false;
+    setScoutLoading(true);
+    const t = setTimeout(() => {
+      api
+        .get<ScoutData>(`/api/map/nearby?lat=${scoutPin.lat}&lng=${scoutPin.lng}&radiusKm=${scoutRadius}&fluid=${scoutFluid}`)
+        .then((d) => { if (!cancelled) setScoutData(d); })
+        .catch((err) => {
+          if (!cancelled) {
+            setScoutData(null);
+            toast.error("GeoScout scan failed", { description: err instanceof Error ? err.message : "" });
+          }
+        })
+        .finally(() => { if (!cancelled) setScoutLoading(false); });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [scoutPin, scoutRadius, scoutFluid]);
+
+  const handleMapPin = React.useCallback((lat: number, lng: number) => {
+    setScoutPin({ lat: Math.round(lat * 10000) / 10000, lng: Math.round(lng * 10000) / 10000 });
+  }, []);
+
+  const clearScout = React.useCallback(() => {
+    setScoutPin(null);
+    setScoutData(null);
+  }, []);
+
+  const scoutWells: ScoutWellInfo[] = React.useMemo(() => {
+    if (!scoutData) return [];
+    const bestCode = scoutData.bestMatch?.code;
+    return scoutData.results.map((r) => ({
+      code: r.code,
+      similarity: r.similarity,
+      band: r.band,
+      isBest: r.code === bestCode,
+      fluidType: r.fluidType,
+      distanceKm: r.distanceKm,
+    }));
+  }, [scoutData]);
+
+  const scoutSelectWell = React.useCallback((code: string) => {
+    setScoutSheetOpen(false);
+    setSelected(code);
+  }, []);
 
   const visible = React.useMemo(() => {
     if (!search.trim()) return markers;
@@ -234,39 +291,109 @@ export default function WellMapView() {
         </div>
       </div>
 
-      {/* Map */}
-      <div className="relative flex-1 min-h-0 glass-panel rounded-xl overflow-hidden">
-        {error && markers.length === 0 ? (
-          <div className="p-8">
-            <StateBlock kind="error" title="Map failed to load" message={error} action={<Button size="sm" variant="outline" onClick={() => void loadMap()}>Retry</Button>} />
-          </div>
-        ) : (
-          <NwisMap
-            markers={visible}
-            zones={showZones ? zones : []}
-            landmarks={visibleLandmarks}
-            plannedWell={plannedWell}
-            selectedWell={selected}
-            onSelectWell={(code) => setSelected(code)}
-            radiusKm={radiusKm}
-            centerLat={plannedWell?.latitude ?? null}
-            centerLng={plannedWell?.longitude ?? null}
-            showZones={showZones}
-          />
-        )}
+      {/* Map + GeoScout sidebar */}
+      <div className="flex-1 min-h-0 flex gap-3">
+        <div className="relative flex-1 min-w-0 glass-panel rounded-xl overflow-hidden">
+          {error && markers.length === 0 ? (
+            <div className="p-8">
+              <StateBlock kind="error" title="Map failed to load" message={error} action={<Button size="sm" variant="outline" onClick={() => void loadMap()}>Retry</Button>} />
+            </div>
+          ) : (
+            <NwisMap
+              markers={visible}
+              zones={showZones ? zones : []}
+              landmarks={visibleLandmarks}
+              plannedWell={plannedWell}
+              selectedWell={selected}
+              onSelectWell={(code) => setSelected(code)}
+              radiusKm={radiusKm}
+              centerLat={plannedWell?.latitude ?? null}
+              centerLng={plannedWell?.longitude ?? null}
+              showZones={showZones}
+              scout={scoutPin ? { ...scoutPin, radiusKm: scoutRadius } : null}
+              scoutWells={scoutWells}
+              onMapPin={handleMapPin}
+            />
+          )}
 
-        {/* Context strip */}
-        <div className="absolute top-2 left-2 z-[500] glass-strong rounded-lg px-3 py-2 flex items-center gap-3 pointer-events-none">
-          <Radar className="h-3.5 w-3.5 text-cyan-300" />
-          <span className="text-[11px] text-foreground/85">
-            {plannedWell ? <><span className="mono-num font-semibold">{plannedWell.code}</span> planned context · distances from it</> : "All-field view"}
-          </span>
+          {/* Context strip */}
+          <div className="absolute top-2 left-2 z-[500] glass-strong rounded-lg px-3 py-2 flex items-center gap-3 pointer-events-none">
+            <Radar className="h-3.5 w-3.5 text-cyan-300" />
+            <span className="text-[11px] text-foreground/85">
+              {plannedWell ? <><span className="mono-num font-semibold">{plannedWell.code}</span> planned context · distances from it</> : "All-field view"}
+            </span>
+          </div>
+
+          {/* GeoScout status chip (when scanning) */}
+          {scoutPin && (
+            <div className="absolute top-2 right-2 z-[500] glass-strong rounded-lg px-3 py-2 flex items-center gap-2 pointer-events-none border-amber-400/30">
+              {scoutLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" /> : <ScoutRadar className="h-3.5 w-3.5 text-amber-300" />}
+              <span className="text-[11px] text-foreground/85">
+                GeoScout · {scoutRadius} km{scoutData ? <> · <span className="mono-num font-semibold text-emerald-300">{scoutData.counts.high}</span> high / <span className="mono-num font-semibold text-amber-300">{scoutData.counts.medium}</span> med / <span className="mono-num font-semibold text-rose-300">{scoutData.counts.low}</span> low</> : ""}
+              </span>
+            </div>
+          )}
+
+          {/* Mobile GeoScout launcher */}
+          <button
+            type="button"
+            onClick={() => setScoutSheetOpen(true)}
+            className="lg:hidden absolute bottom-3 right-3 z-[600] glass-strong rounded-full pl-3 pr-3.5 py-2 flex items-center gap-2 text-xs font-semibold shadow-lg border border-amber-400/30"
+            aria-label="Open GeoScout nearby wells explorer"
+          >
+            <ScoutRadar className="h-4 w-4 text-amber-300" />
+            GeoScout
+            {scoutData && <span className="mono-num rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] text-amber-200">{scoutData.counts.total}</span>}
+          </button>
         </div>
+
+        {/* Desktop GeoScout sidebar */}
+        <aside
+          className="hidden lg:flex w-[345px] xl:w-[380px] shrink-0 glass-panel rounded-xl flex-col overflow-y-auto scrollbar-thin"
+          aria-label="GeoScout sidebar"
+        >
+          <ScoutPanel
+            className="flex-1"
+            scout={scoutPin}
+            radiusKm={scoutRadius}
+            onRadiusChange={setScoutRadius}
+            fluid={scoutFluid}
+            onFluidChange={setScoutFluid}
+            data={scoutData}
+            loading={scoutLoading}
+            onClear={clearScout}
+            onSelectWell={scoutSelectWell}
+          />
+        </aside>
       </div>
+
+      {/* Mobile GeoScout sheet */}
+      <Sheet open={scoutSheetOpen} onOpenChange={setScoutSheetOpen}>
+        <SheetContent side="bottom" className="h-[82vh] p-0 bg-background border-t border-border overflow-y-auto scrollbar-thin" aria-label="GeoScout panel">
+          <SheetHeader className="px-3.5 pt-3 pb-0 border-b border-border/60">
+            <SheetTitle className="text-sm flex items-center gap-2">
+              <ScoutRadar className="h-4 w-4 text-amber-300" /> GeoScout
+              <span className="ml-auto"><ScoutSummaryLine data={scoutData} /></span>
+            </SheetTitle>
+          </SheetHeader>
+          <ScoutPanel
+            scout={scoutPin}
+            radiusKm={scoutRadius}
+            onRadiusChange={setScoutRadius}
+            fluid={scoutFluid}
+            onFluidChange={setScoutFluid}
+            data={scoutData}
+            loading={scoutLoading}
+            onClear={clearScout}
+            onSelectWell={scoutSelectWell}
+          />
+        </SheetContent>
+      </Sheet>
 
       {/* Well intelligence side panel */}
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelected(null)}>
         <SheetContent side="right" className="p-0 w-full sm:max-w-md bg-background border-l border-border overflow-y-auto scrollbar-thin" aria-label="Well intelligence panel">
+          <SheetTitle className="sr-only">Well intelligence — {detail?.profile.code ?? "well"}</SheetTitle>
           {detailLoading || !detail ? (
             <div className="p-6"><StateBlock kind="loading" /></div>
           ) : (

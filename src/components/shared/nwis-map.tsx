@@ -13,9 +13,26 @@ export interface MapMarker {
   longitude: number;
   riskLevel: string;
   type: string;
+  fluidType?: string;
   tdM?: number | null;
   distanceToPlannedKm?: number | null;
 }
+
+/** Per-well GeoScout overlay info (similarity vs. the pinned location). */
+export interface ScoutWellInfo {
+  code: string;
+  similarity: number;
+  band: "HIGH" | "MEDIUM" | "LOW";
+  isBest: boolean;
+  fluidType: string;
+  distanceKm: number;
+}
+
+export const SIM_BAND_COLOR: Record<"HIGH" | "MEDIUM" | "LOW", string> = {
+  HIGH: "#34d399",
+  MEDIUM: "#fbbf24",
+  LOW: "#fb7185",
+};
 
 export interface MapZone {
   lat: number | null;
@@ -53,6 +70,9 @@ export function NwisMap({
   centerLat,
   centerLng,
   showZones = true,
+  scout,
+  scoutWells,
+  onMapPin,
   className,
 }: {
   markers: MapMarker[];
@@ -65,18 +85,28 @@ export function NwisMap({
   centerLat?: number | null;
   centerLng?: number | null;
   showZones?: boolean;
+  scout?: { lat: number; lng: number; radiusKm: number } | null;
+  scoutWells?: ScoutWellInfo[];
+  onMapPin?: (lat: number, lng: number) => void;
   className?: string;
 }) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const mapRef = React.useRef<L.Map | null>(null);
   const layerRef = React.useRef<L.LayerGroup | null>(null);
   const landmarkLayerRef = React.useRef<L.LayerGroup | null>(null);
+  const scoutLayerRef = React.useRef<L.LayerGroup | null>(null);
+  const onPinRef = React.useRef(onMapPin);
+  React.useEffect(() => {
+    onPinRef.current = onMapPin;
+  }, [onMapPin]);
+  const scoutByCode = React.useMemo(() => new Map((scoutWells ?? []).map((s) => [s.code, s])), [scoutWells]);
 
   // ---- init map once
   React.useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    const container = containerRef.current;
+    if (!container || mapRef.current) return;
 
-    const map = L.map(containerRef.current, {
+    const map = L.map(container, {
       center: [centerLat ?? 22.4, centerLng ?? 79.8],
       zoom: centerLat != null ? 9 : 5,
       minZoom: 2,
@@ -99,9 +129,30 @@ export function NwisMap({
 
     layerRef.current = L.layerGroup().addTo(map);
     landmarkLayerRef.current = L.layerGroup().addTo(map);
+    scoutLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
+    // GeoScout: click empty map → drop / move the scout pin.
+    map.on("click", (e: L.LeafletMouseEvent) => {
+      onPinRef.current?.(e.latlng.lat, e.latlng.lng);
+    });
+    // Landmark popups render a "Scan nearby wells" button — capture-phase delegate
+    // (Leaflet stops bubble propagation inside popups, so capture is required).
+    const captureClick = (ev: MouseEvent) => {
+      const el = (ev.target as HTMLElement | null)?.closest?.("[data-scout-lat]") as HTMLElement | null;
+      if (!el) return;
+      const la = Number(el.dataset.scoutLat);
+      const ln = Number(el.dataset.scoutLng);
+      if (Number.isFinite(la) && Number.isFinite(ln)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onPinRef.current?.(la, ln);
+      }
+    };
+    container.addEventListener("click", captureClick, true);
+
     return () => {
+      container.removeEventListener("click", captureClick, true);
       map.remove();
       mapRef.current = null;
     };
@@ -166,35 +217,108 @@ export function NwisMap({
     for (const mk of markers) {
       const isPlanned = mk.type === TYPE_HOLLOW;
       const isSelected = selectedWell === mk.code;
-      const color = isPlanned ? "#38bdf8" : riskColor(mk.riskLevel);
-      const r = isPlanned ? 10 : isSelected ? 8 : 6.5;
+      const sw = scout ? scoutByCode.get(mk.code) : undefined;
+      const isActiveScout = !!sw;
+
+      // GeoScout recolors wells inside the scan radius by similarity band;
+      // wells outside the scan dim so the radar sweep reads clearly.
+      const color = sw ? SIM_BAND_COLOR[sw.band] : isPlanned ? "#38bdf8" : riskColor(mk.riskLevel);
+      const r = isPlanned ? 10 : sw?.isBest ? 9.5 : sw ? 7.5 : isSelected ? 8 : 6.5;
+      const dimmed = !!scout && !isActiveScout && !isPlanned;
 
       const marker = L.circleMarker([mk.latitude, mk.longitude], {
         radius: r,
         color,
-        weight: isSelected ? 3 : isPlanned ? 2 : 1.4,
+        weight: isPlanned ? 2 : sw?.isBest ? 3 : isActiveScout ? 2 : isSelected ? 3 : dimmed ? 0.8 : 1.4,
         fillColor: color,
-        fillOpacity: isPlanned ? 0.35 : 0.85,
+        fillOpacity: dimmed ? 0.15 : isPlanned ? 0.35 : isActiveScout ? 0.92 : 0.85,
         className: isPlanned ? "pulse-dot" : undefined,
       });
 
+      const fluidTag = mk.fluidType ?? "";
+      const scoutLine = sw
+        ? `<br/><b style="color:${SIM_BAND_COLOR[sw.band]}">◉ ${sw.similarity}% Similar</b> · ${Math.round(sw.distanceKm * 10) / 10} km${sw.isBest ? " ★ best match" : ""}`
+        : "";
       marker.bindTooltip(
-        `<b>${mk.code}</b>${isPlanned ? " · PLANNED" : ""}<br/>${mk.tdM != null ? `${Math.round(mk.tdM)} m` : ""}${!isPlanned && mk.distanceToPlannedKm != null ? ` · ${mk.distanceToPlannedKm} km` : ""}<br/><span style="opacity:.7">${mk.riskLevel}</span>`,
+        `<b>${mk.code}</b>${isPlanned ? " · PLANNED" : ""}${fluidTag ? ` · ${fluidTag}` : ""}<br/>${mk.tdM != null ? `${Math.round(mk.tdM)} m` : ""}${!isPlanned && !sw && mk.distanceToPlannedKm != null ? ` · ${mk.distanceToPlannedKm} km` : ""}${scoutLine}<br/><span style="opacity:.7">${mk.riskLevel}</span>`,
         { direction: "top", offset: [0, -4], opacity: 0.95 },
       );
 
-      marker.on("click", () => onSelectWell?.(mk.code));
+      marker.on("click", (e: L.LeafletMouseEvent) => {
+        L.DomEvent.stopPropagation(e);
+        onSelectWell?.(mk.code);
+      });
       marker.addTo(layer);
 
-      if (isSelected || isPlanned) {
+      if (isSelected || isPlanned || sw?.isBest) {
         marker.unbindTooltip();
-        marker.bindTooltip(`<b>${mk.code}</b><br/><span style="opacity:.7">${isPlanned ? "PLANNED WELL · click to inspect path context" : mk.riskLevel}</span>`, {
+        const label = sw?.isBest
+          ? `<b>${mk.code}</b> ★ ${sw.similarity}% Similar`
+          : isPlanned
+            ? `<b>${mk.code}</b><br/><span style="opacity:.7">PLANNED WELL · click to inspect path context</span>`
+            : `<b>${mk.code}</b><br/><span style="opacity:.7">${mk.riskLevel}</span>`;
+        marker.bindTooltip(label, {
           permanent: true, direction: "right", offset: [r + 2, 0],
-          className: "well-label",
+          className: sw?.isBest ? "well-label scout-best-label" : "well-label",
         });
       }
     }
-  }, [markers, zones, selectedWell, radiusKm, centerLat, centerLng, showZones, onSelectWell]);
+  }, [markers, zones, selectedWell, radiusKm, centerLat, centerLng, showZones, onSelectWell, scout, scoutByCode]);
+
+  // ---- GeoScout layer: pin, scan ring, best-match connector
+  React.useEffect(() => {
+    const map = mapRef.current;
+    const layer = scoutLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    if (!scout) return;
+
+    // Bring the pin into view — and zoom in from country-level views — so the
+    // scan result is immediately readable (e.g. "Scan nearby wells" from a
+    // place popup, or first click from the India-wide view).
+    const pinInView = map.getBounds().pad(-0.2).contains([scout.lat, scout.lng]);
+    if (map.getZoom() < 7 || !pinInView) {
+      map.flyTo([scout.lat, scout.lng], Math.max(map.getZoom(), 8), { duration: 0.9 });
+    }
+
+    // scan radius
+    L.circle([scout.lat, scout.lng], {
+      radius: scout.radiusKm * 1000,
+      color: "#fbbf24",
+      weight: 1.4,
+      dashArray: "6 7",
+      fillColor: "#fbbf24",
+      fillOpacity: 0.05,
+    }).addTo(layer);
+
+    // connector to the most comparable well
+    const best = (scoutWells ?? []).find((s) => s.isBest);
+    if (best) {
+      const mk = markers.find((m) => m.code === best.code);
+      if (mk) {
+        L.polyline(
+          [
+            [scout.lat, scout.lng],
+            [mk.latitude, mk.longitude],
+          ],
+          { color: SIM_BAND_COLOR[best.band], weight: 1.8, dashArray: "3 5", opacity: 0.85 },
+        ).addTo(layer);
+      }
+    }
+
+    // pin
+    const icon = L.divIcon({
+      html: `<div class="scout-pin"><span class="scout-ring"></span><span class="scout-cross"></span></div>`,
+      className: "nwis-scout",
+      iconSize: [0, 0],
+      iconAnchor: [0, 0],
+    });
+    L.marker([scout.lat, scout.lng], { icon, zIndexOffset: 900, keyboard: false, interactive: false })
+      .bindTooltip(`Scout location<br/><span style="opacity:.7">${scout.lat.toFixed(4)}°, ${scout.lng.toFixed(4)}° · ${scout.radiusKm} km scan</span>`, {
+        direction: "top", offset: [0, -10], opacity: 0.95, className: "well-label",
+      })
+      .addTo(layer);
+  }, [scout, scoutWells, markers]);
 
   // ---- draw real-geography landmark layer (reference locations)
   React.useEffect(() => {
@@ -216,7 +340,8 @@ export function NwisMap({
             `<span style="opacity:.75">${lm.region} · ${lm.country}</span><br/>` +
             (lm.operator ? `<span style="opacity:.9">Operator: ${lm.operator}</span><br/>` : "") +
             (lm.note ? `<span style="opacity:.85">${lm.note}</span><br/>` : "") +
-            `<span style="opacity:.6">${lm.isOffshore ? "OFFSHORE" : "ONSHORE"} · real-geography reference</span></div>`,
+            `<span style="opacity:.6">${lm.isOffshore ? "OFFSHORE" : "ONSHORE"} · real-geography reference</span><br/>` +
+            `<button type="button" class="lm-scout-btn" data-scout-lat="${lm.lat}" data-scout-lng="${lm.lng}">◎ Scan nearby wells</button></div>`,
           { closeButton: true, offset: [6, 0] },
         )
         .addTo(layer);
@@ -233,6 +358,15 @@ export function NwisMap({
         <LegendRow color="#ef4444" label="Critical" />
         <LegendRow color="#38bdf8" label="Planned well" />
         <LegendRow dashed label="Risk zone envelope" />
+        {scout && (
+          <>
+            <div className="border-t border-border/40 my-0.5" />
+            <LegendRow color="#34d399" label="Similarity ≥ 70% · high" />
+            <LegendRow color="#fbbf24" label="Similarity 45–69% · medium" />
+            <LegendRow color="#fb7185" label="Similarity < 45% · low" />
+            <LegendRow color="#fde68a" label="Scout pin + scan radius" diamond />
+          </>
+        )}
         {(landmarks?.length ?? 0) > 0 && (
           <>
             <div className="border-t border-border/40 my-0.5" />
