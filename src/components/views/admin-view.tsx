@@ -854,13 +854,13 @@ function CreateFieldDialog({ open, busy, onClose, onSubmit }: {
   onSubmit: (p: { name: string; centerLat: number; centerLng: number; basin: string; areaKm2: number }) => void;
 }) {
   const [name, setName] = React.useState("");
-  const [centerLat, setCenterLat] = React.useState("24.48");
-  const [centerLng, setCenterLng] = React.useState("54.65");
+  const [centerLat, setCenterLat] = React.useState("22.65");
+  const [centerLng, setCenterLng] = React.useState("72.90");
   const [basin, setBasin] = React.useState("");
   const [areaKm2, setAreaKm2] = React.useState("250");
 
   React.useEffect(() => {
-    if (open) { setName(""); setCenterLat("24.48"); setCenterLng("54.65"); setBasin(""); setAreaKm2("250"); }
+    if (open) { setName(""); setCenterLat("22.65"); setCenterLng("72.90"); setBasin(""); setAreaKm2("250"); }
   }, [open]);
 
   const latN = Number(centerLat);

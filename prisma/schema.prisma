@@ -469,6 +469,20 @@ model ModelVersion {
   releasedAt     DateTime @default(now())
 }
 
+model CostEstimate {
+  id              String   @id @default(cuid())
+  plannedWellCode String
+  tdM             Float
+  analogWellCodes String // JSON array
+  inputJson       String
+  resultsJson     String // P10/P50/P90 + phases + histogram
+  disclaimerText  String
+  createdBy       String
+  createdAt       DateTime @default(now())
+
+  @@index([plannedWellCode])
+}
+
 model SystemConfig {
   id            String   @id @default("singleton")
   orgName       String   @default("eRTMAC Energy")

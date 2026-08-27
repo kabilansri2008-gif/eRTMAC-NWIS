@@ -21,7 +21,7 @@ export async function POST(req: NextRequest) {
         centerLng: num(body.centerLng, 54.7)!,
         areaKm2: num(body.areaKm2, 300)!,
         basin: body.basin ?? "Synthetic Basin",
-        country: body.country ?? "Demo Region",
+        country: body.country ?? "India",
         description: body.description ?? "Created via NWIS admin panel.",
       },
     });

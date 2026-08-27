@@ -38,8 +38,8 @@ export function FinderTab({ byCode, onQuickCompare }: {
   onQuickCompare?: (code: string) => void;
 }) {
   // form state
-  const [lat, setLat] = React.useState("24.4800");
-  const [lng, setLng] = React.useState("54.3500");
+  const [lat, setLat] = React.useState("25.0500");
+  const [lng, setLng] = React.useState("71.4500");
   const [radiusKm, setRadiusKm] = React.useState(10);
   const [targetDepth, setTargetDepth] = React.useState("3450");
   const [formation, setFormation] = React.useState("ALL");
@@ -101,7 +101,7 @@ export function FinderTab({ byCode, onQuickCompare }: {
   }, [lat, lng, radiusKm, targetDepth, formation, deviation, topN]);
 
   const resetForm = () => {
-    setLat("24.4800"); setLng("54.3500"); setRadiusKm(10); setTargetDepth("3450");
+    setLat("25.0500"); setLng("71.4500"); setRadiusKm(10); setTargetDepth("3450");
     setFormation("ALL"); setDeviation("ALL"); setTopN("10");
     setResults(null); setQueryUsed(null); setRanOnce(false);
   };
@@ -138,11 +138,11 @@ export function FinderTab({ byCode, onQuickCompare }: {
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label htmlFor="finder-lat" className="text-[11px]">Latitude</Label>
-                <Input id="finder-lat" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="24.4800" className="h-8 text-xs mono-num" />
+                <Input id="finder-lat" inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} placeholder="25.0500" className="h-8 text-xs mono-num" />
               </div>
               <div className="space-y-1">
                 <Label htmlFor="finder-lng" className="text-[11px]">Longitude</Label>
-                <Input id="finder-lng" inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="54.3500" className="h-8 text-xs mono-num" />
+                <Input id="finder-lng" inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} placeholder="71.4500" className="h-8 text-xs mono-num" />
               </div>
             </div>
 
@@ -223,7 +223,7 @@ export function FinderTab({ byCode, onQuickCompare }: {
               </Button>
             </div>
             <p className="text-[9.5px] text-muted-foreground leading-relaxed pt-1 border-t border-border/40">
-              Defaults seed Field Alpha neighborhood (24.48° N, 54.35° E). Widen the ring when zero hits are returned.
+              Defaults seed Field Alpha neighborhood (Barmer Basin, Rajasthan — 25.05° N, 71.45° E). Widen the ring when zero hits are returned.
             </p>
           </form>
         </Panel>

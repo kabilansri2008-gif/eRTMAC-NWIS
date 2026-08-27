@@ -1,0 +1,607 @@
+     1→"use client";
+     2→
+     3→import * as React from "react";
+     4→import { toast } from "sonner";
+     5→import {
+     6→  Activity, ArrowDownRight, ArrowUpRight, Minus, RefreshCw, Radar, Waves, Gauge,
+     7→  Flame, Droplets, Zap, AlertTriangle, TrendingUp, TrendingDown, GitCompareArrows,
+     8→} from "lucide-react";
+     9→import {
+    10→  ResponsiveContainer, ComposedChart, Line, XAxis, YAxis, CartesianGrid, Tooltip,
+    11→  Legend, ScatterChart, Scatter, ZAxis,
+    12→} from "recharts";
+    13→import { PageHeader, Panel, StateBlock, AILabel, RiskChip, riskColor } from "@/components/shared/ui-kit";
+    14→import { Button } from "@/components/ui/button";
+    15→import { Badge } from "@/components/ui/badge";
+    16→import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+    17→import { api, fmtNum } from "@/components/shared/api";
+    18→import { navigateTo } from "@/components/shared/router";
+    19→import { useApp } from "@/lib/store";
+    20→import { CHART_COLORS, EVENT_LABELS, SEVERITIES, DEMO_DATA_NOTICE, AI_DISCLAIMER } from "@/lib/constants";
+    21→
+    22→// ---------------- types ----------------
+    23→
+    24→interface ParamPoint { mdM: number; value: number }
+    25→interface SeriesStats { min: number | null; max: number | null; avg: number | null; trend: string }
+    26→interface ParamSeries { wellCode: string; points: ParamPoint[]; stats: SeriesStats }
+    27→interface ParamsResponse { metric: string; unit: string; series: ParamSeries[] }
+    28→
+    29→interface FieldRow { id: string; code: string; name: string; wellCount: number }
+    30→
+    31→interface EventItem {
+    32→  id: string; wellCode: string; fieldName: string; eventType: string; severity: string;
+    33→  depthMdM: number; durationHr: number; dateOccurred: string; description: string;
+    34→  rootCause: string | null; resolution: string | null; costImpactUsd: number | null;
+    35→  formationName: string | null;
+    36→}
+    37→
+    38→const METRICS: Array<{ key: string; label: string; icon: React.ReactNode }> = [
+    39→  { key: "ROP", label: "ROP — Rate of Penetration", icon: <Gauge className="h-3 w-3" /> },
+    40→  { key: "WOB", label: "WOB — Weight on Bit", icon: <Activity className="h-3 w-3" /> },
+    41→  { key: "RPM", label: "RPM — Rotary Speed", icon: <RefreshCw className="h-3 w-3" /> },
+    42→  { key: "TORQUE", label: "Torque", icon: <Flame className="h-3 w-3" /> },
+    43→  { key: "MUD_WEIGHT", label: "Mud Weight", icon: <Droplets className="h-3 w-3" /> },
+    44→  { key: "PRESSURE", label: "Standpipe Pressure", icon: <Zap className="h-3 w-3" /> },
+    45→];
+    46→
+    47→const FLEET_AVG_KEY = "__fleetAvg";
+    48→const MAX_RENDER_POINTS = 400;
+    49→
+    50→function TrendIcon({ trend }: { trend: string }) {
+    51→  if (trend === "UP") return <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" aria-label="increasing with depth" />;
+    52→  if (trend === "DOWN") return <ArrowDownRight className="h-3.5 w-3.5 text-sky-400" aria-label="decreasing with depth" />;
+    53→  return <Minus className="h-3.5 w-3.5 text-muted-foreground" aria-label="stable" />;
+    54→}
+    55→
+    56→export default function DrillingAnalyticsView() {
+    57→  const currentFieldId = useApp((s) => s.currentFieldId);
+    58→  const [metric, setMetric] = React.useState("ROP");
+    59→  const [scope, setScope] = React.useState<string>(currentFieldId ?? "__all");
+    60→  const [maxWells, setMaxWells] = React.useState("6");
+    61→  const [fields, setFields] = React.useState<FieldRow[]>([]);
+    62→  const [params, setParams] = React.useState<ParamsResponse | null>(null);
+    63→  const [events, setEvents] = React.useState<EventItem[]>([]);
+    64→  const [hiddenSeries, setHiddenSeries] = React.useState<Set<string>>(new Set());
+    65→  const [loading, setLoading] = React.useState(true);
+    66→  const [eventsLoading, setEventsLoading] = React.useState(true);
+    67→  const [error, setError] = React.useState<string | null>(null);
+    68→  const [eventsError, setEventsError] = React.useState<string | null>(null);
+    69→
+    70→  // keep selector aligned with workspace field when it changes externally
+    71→  React.useEffect(() => {
+    72→    setScope(currentFieldId ?? "__all");
+    73→  }, [currentFieldId]);
+    74→
+    75→  const loadFields = React.useCallback(async () => {
+    76→    try {
+    77→      const res = await api.get<{ fields: FieldRow[] }>("/api/fields");
+    78→      setFields(res.fields);
+    79→    } catch {
+    80→      /* non-fatal — scope selector simply stays limited */
+    81→    }
+    82→  }, []);
+    83→
+    84→  const loadParams = React.useCallback(async () => {
+    85→    setLoading(true);
+    86→    setError(null);
+    87→    setHiddenSeries(new Set());
+    88→    try {
+    89→      const sp = new URLSearchParams({ metric, maxWells });
+    90→      if (scope !== "__all") sp.set("fieldId", scope);
+    91→      const res = await api.get<ParamsResponse>(`/api/analytics/parameters?${sp.toString()}`);
+    92→      setParams(res);
+    93→    } catch (err) {
+    94→      setError(err instanceof Error ? err.message : "Failed to load parameter analytics.");
+    95→      toast.error("Analytics failed", { description: err instanceof Error ? err.message : undefined });
+    96→    } finally {
+    97→      setLoading(false);
+    98→    }
+    99→  }, [metric, scope, maxWells]);
+   100→
+   101→  const loadEvents = React.useCallback(async () => {
+   102→    setEventsLoading(true);
+   103→    setEventsError(null);
+   104→    try {
+   105→      const res = await api.get<{ items: EventItem[] }>("/api/events?limit=300");
+   106→      setEvents(res.items);
+   107→    } catch (err) {
+   108→      setEventsError(err instanceof Error ? err.message : "Failed to load events.");
+   109→      toast.error("Events layer failed", { description: err instanceof Error ? err.message : undefined });
+   110→    } finally {
+   111→      setEventsLoading(false);
+   112→    }
+   113→  }, []);
+   114→
+   115→  React.useEffect(() => {
+   116→    void loadFields();
+   117→  }, [loadFields]);
+   118→
+   119→  React.useEffect(() => {
+   120→    void loadParams();
+   121→  }, [loadParams]);
+   122→
+   123→  React.useEffect(() => {
+   124→    void loadEvents();
+   125→  }, [loadEvents]);
+   126→
+   127→  // ---- derive per-depth-bucket overlay rows (rounded to nearest 50 m) ----
+   128→  const bucketData = React.useMemo(() => {
+   129→    if (!params || params.series.length === 0) return [];
+   130→    const buckets = new Map<number, Record<string, number>>();
+   131→    for (const s of params.series) {
+   132→      for (const p of s.points) {
+   133→        const b = Math.round(p.mdM / 50) * 50;
+   134→        let row = buckets.get(b);
+   135→        if (!row) { row = {}; buckets.set(b, row); }
+   136→        // average duplicates within the same bucket
+   137→        row[s.wellCode] = row[s.wellCode] != null ? (row[s.wellCode] + p.value) / 2 : p.value;
+   138→      }
+   139→    }
+   140→    const visible = params.series.filter((s) => !hiddenSeries.has(s.wellCode));
+   141→    const rows: Array<Record<string, number>> = [];
+   142→    for (const [b, row] of [...buckets.entries()].sort((a, c) => a[0] - c[0])) {
+   143→      const vals = visible.map((s) => row[s.wellCode]).filter((v): v is number => typeof v === "number");
+   144→      const fleet = vals.length ? Math.round((vals.reduce((x, v) => x + v, 0) / vals.length) * 100) / 100 : null;
+   145→      const out: Record<string, number> = { md: b };
+   146→      for (const s of params.series) if (row[s.wellCode] != null) out[s.wellCode] = Math.round(row[s.wellCode] * 100) / 100;
+   147→      if (fleet != null) out[FLEET_AVG_KEY] = fleet;
+   148→      rows.push(out);
+   149→    }
+   150→    return rows.slice(0, MAX_RENDER_POINTS);
+   151→  }, [params, hiddenSeries]);
+   152→
+   153→  const wellSeries = params?.series ?? [];
+   154→
+   155→  const toggleSeries = React.useCallback((code: string) => {
+   156→    setHiddenSeries((prev) => {
+   157→      const next = new Set(prev);
+   158→      if (next.has(code)) next.delete(code); else next.add(code);
+   159→      return next;
+   160→    });
+   161→  }, []);
+   162→
+   163→  // ---- fleet-wide medians for anomaly detection ----
+   164→  const fleetMedianMax = React.useMemo(() => {
+   165→    const maxes = wellSeries.map((s) => s.stats.max).filter((v): v is number => v != null).sort((a, b) => a - b);
+   166→    if (!maxes.length) return null;
+   167→    const mid = Math.floor(maxes.length / 2);
+   168→    return maxes.length % 2 ? maxes[mid] : (maxes[mid - 1] + maxes[mid]) / 2;
+   169→  }, [wellSeries]);
+   170→
+   171→  const anomalyNotes = React.useMemo(() => {
+   172→    if (!wellSeries.length) return [] as Array<{ code: string; reasons: string[]; severity: "high" | "info" }>;
+   173→    return wellSeries
+   174→      .map((s) => {
+   175→        const reasons: string[] = [];
+   176→        if (s.stats.trend === "UP") reasons.push(`strong ${metric} increase toward TD`);
+   177→        if (s.stats.trend === "DOWN") reasons.push(`strong ${metric} decrease toward TD`);
+   178→        if (fleetMedianMax != null && s.stats.max != null && s.stats.max > fleetMedianMax * 1.6 && fleetMedianMax > 0) {
+   179→          reasons.push(`peak ${Math.round(s.stats.max)} exceeds 1.6× fleet median (${Math.round(fleetMedianMax)})`);
+   180→        }
+   181→        return { code: s.wellCode, reasons, severity: reasons.some((r) => r.includes("1.6×")) ? ("high" as const) : ("info" as const) };
+   182→      })
+   183→      .filter((n) => n.reasons.length > 0);
+   184→  }, [wellSeries, fleetMedianMax, metric]);
+   185→
+   186→  const unit = params?.unit ?? "";
+   187→
+   188→  // ---- events categorical mapping ----
+   189→  const eventRows = React.useMemo(() => {
+   190→    const types = [...new Set(events.map((e) => e.eventType))];
+   191→    const medianDepth = new Map<string, number>();
+   192→    for (const t of types) {
+   193→      const ds = events.filter((e) => e.eventType === t).map((e) => e.depthMdM).sort((a, b) => a - b);
+   194→      medianDepth.set(t, ds[Math.floor(ds.length / 2)] ?? 0);
+   195→    }
+   196→    const ordered = types.sort((a, b) => (medianDepth.get(a) ?? 0) - (medianDepth.get(b) ?? 0));
+   197→    const idxOf = new Map(ordered.map((t, i) => [t, i]));
+   198→    return { ordered, idxOf };
+   199→  }, [events]);
+   200→
+   201→  const scatterBySeverity = React.useMemo(() => {
+   202→    const groups = new Map<string, Array<{ x: number; y: number; z: number; ev: EventItem }>>();
+   203→    for (const ev of events) {
+   204→      const arr = groups.get(ev.severity) ?? [];
+   205→      arr.push({ x: ev.depthMdM, y: eventRows.idxOf.get(ev.eventType) ?? 0, z: Math.max(30, Math.min(300, ev.durationHr)), ev });
+   206→      groups.set(ev.severity, arr);
+   207→    }
+   208→    return groups;
+   209→  }, [events, eventRows]);
+   210→
+   211→  const catTicks = eventRows.ordered.map((_, i) => i);
+   212→
+   213→  const customLegend = React.useCallback((props: unknown) => {
+   214→    const payload = (props as { payload?: Array<{ value?: string | number; color?: string; dataKey?: string | number }> }).payload ?? [];
+   215→    const items = payload;
+   216→    return (
+   217→      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pt-1">
+   218→        {items.map((it, i) => {
+   219→          const key = String(it.dataKey ?? it.value ?? i);
+   220→          const isFleet = key === FLEET_AVG_KEY;
+   221→          const dimmed = !isFleet && hiddenSeries.has(key);
+   222→          return (
+   223→            <button
+   224→              key={key}
+   225→              type="button"
+   226→              onClick={() => (isFleet ? undefined : toggleSeries(key))}
+   227→              className={`inline-flex items-center gap-1.5 text-[10.5px] transition-opacity focus-visible:outline-none ${dimmed ? "opacity-35 line-through" : "opacity-100"} ${isFleet ? "cursor-default" : "cursor-pointer hover:opacity-80"}`}
+   228→              aria-pressed={!isFleet ? !dimmed : undefined}
+   229→            >
+   230→              <span className="inline-block h-[3px] w-4 rounded-full" style={{ background: it.color, opacity: isFleet ? 0.9 : 1 }} />
+   231→              {isFleet ? "Fleet Avg (benchmark)" : String(it.value)}
+   232→            </button>
+   233→          );
+   234→        })}
+   235→      </div>
+   236→    );
+   237→  }, [hiddenSeries, toggleSeries]);
+   238→
+   239→  const paramChartHeight = 360;
+   240→
+   241→  return (
+   242→    <div className="space-y-4 fade-up">
+   243→      <PageHeader
+   244→        title="Drilling Parameter Analytics"
+   245→        description="Cross-well parameter-vs-depth overlays with fleet benchmarking, statistical per-well cards and heuristic anomaly flagging."
+   246→        breadcrumbs={[{ label: "Home", href: "#/app/dashboard" }, { label: "Drilling Analytics" }]}
+   247→        actions={
+   248→          <>
+   249→            <Badge variant="outline" className="text-[9px] text-muted-foreground border-border">Demo / Synthetic Dataset</Badge>
+   250→            <Button variant="outline" size="sm" onClick={() => { void loadParams(); void loadEvents(); }}>
+   251→              <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Refresh
+   252→            </Button>
+   253→          </>
+   254→        }
+   255→      />
+   256→
+   257→      {/* Controls row */}
+   258→      <div className="glass-panel rounded-xl px-4 py-3 flex flex-wrap items-end gap-3">
+   259→        <div className="space-y-1">
+   260→          <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">Metric</p>
+   261→          <Select value={metric} onValueChange={setMetric}>
+   262→            <SelectTrigger size="sm" className="h-8 text-xs w-[220px]" aria-label="Parameter metric">
+   263→              <SelectValue />
+   264→            </SelectTrigger>
+   265→            <SelectContent>
+   266→              {METRICS.map((m) => (
+   267→                <SelectItem key={m.key} value={m.key} className="text-xs">
+   268→                  <span className="inline-flex items-center gap-1.5">{m.icon}{m.label}</span>
+   269→                </SelectItem>
+   270→              ))}
+   271→            </SelectContent>
+   272→          </Select>
+   273→        </div>
+   274→
+   275→        <div className="space-y-1">
+   276→          <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">Field scope</p>
+   277→          <Select value={scope} onValueChange={setScope}>
+   278→            <SelectTrigger size="sm" className="h-8 text-xs w-[190px]" aria-label="Field scope">
+   279→              <SelectValue />
+   280→            </SelectTrigger>
+   281→            <SelectContent>
+   282→              <SelectItem value="__all" className="text-xs">All fields</SelectItem>
+   283→              {fields.map((f) => (
+   284→                <SelectItem key={f.id} value={f.id} className="text-xs">
+   285→                  {f.name} ({f.wellCount})
+   286→                </SelectItem>
+   287→              ))}
+   288→            </SelectContent>
+   289→          </Select>
+   290→        </div>
+   291→
+   292→        <div className="space-y-1">
+   293→          <p className="text-[10px] uppercase tracking-wider text-muted-foreground font-medium">Max wells</p>
+   294→          <Select value={maxWells} onValueChange={setMaxWells}>
+   295→            <SelectTrigger size="sm" className="h-8 text-xs w-[90px]" aria-label="Maximum wells compared">
+   296→              <SelectValue />
+   297→            </SelectTrigger>
+   298→            <SelectContent>
+   299→              {["3", "6", "8"].map((n) => (
+   300→                <SelectItem key={n} value={n} className="text-xs">{n} wells</SelectItem>
+   301→              ))}
+   302→            </SelectContent>
+   303→          </Select>
+   304→        </div>
+   305→
+   306→        <div className="ml-auto flex items-center gap-2 pb-0.5">
+   307→          <Radar className="h-3.5 w-3.5 text-cyan-300/70" />
+   308→          <p className="text-[10px] text-muted-foreground max-w-[260px] leading-snug">
+   309→            Samples bucketed every 50 m MD for cross-well overlay; dashes mark the computed fleet-average benchmark.
+   310→          </p>
+   311→        </div>
+   312→      </div>
+   313→
+   314→      {/* Overlay chart */}
+   315→      <Panel
+   316→        title={`${metric.replace(/_/g, " ")} vs Measured Depth — Multi-Well Overlay`}
+   317→        subtitle={params ? `${wellSeries.length} well series · ${bucketData.length} depth buckets · unit: ${unit}` : "loading series…"}
+   318→        className="min-h-[440px]"
+   319→        dense
+   320→        actions={
+   321→          error ? <AILabel kind="HISTORICAL_DATA" /> : (
+   322→            <Badge variant="secondary" className="text-[9px] font-normal gap-1">
+   323→              <GitCompareArrows className="h-3 w-3 opacity-60" /> {fmtNum(bucketData.reduce((n, r) => n + Object.keys(r).filter((k) => k !== "md" && k !== FLEET_AVG_KEY && r[k] != null).length, 0))} plotted pts
+   324→            </Badge>
+   325→          )
+   326→        }
+   327→      >
+   328→        <div className="p-3">
+   329→          {loading && !params ? (
+   330→            <StateBlock kind="loading" />
+   331→          ) : error && !params ? (
+   332→            <StateBlock
+   333→              kind="error" title="Parameter analytics failed to load" message={error}
+   334→              action={<Button variant="outline" size="sm" onClick={() => void loadParams()}>Retry</Button>}
+   335→            />
+   336→          ) : !params || wellSeries.length === 0 ? (
+   337→            <StateBlock
+   338→              kind="empty" title="No parameter samples found"
+   339→              message="No drilled wells with recorded samples match this metric / field combination. Try another metric or widen the scope."
+   340→            />
+   341→          ) : (
+   342→            <>
+   343→              <div style={{ height: paramChartHeight }}>
+   344→                <ResponsiveContainer width="100%" height="100%">
+   345→                  <ComposedChart data={bucketData} margin={{ top: 8, right: 14, bottom: 4, left: 0 }}>
+   346→                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+   347→                    <XAxis
+   348→                      dataKey="md" type="number" domain={["dataMin", "dataMax"]} tickMargin={6}
+   349→                      tickLine={false} axisLine={false} fontSize={10} tickFormatter={(v: number) => `${Math.round(v)}`}
+   350→                      label={{ value: "Measured depth (m MD)", position: "insideBottom", offset: -2, fontSize: 10, fill: "rgb(148 163 184)", dy: 8 }}
+   351→                    />
+   352→                    <YAxis tickLine={false} axisLine={false} fontSize={10} width={44} tickFormatter={(v: number) => fmtNum(v)} />
+   353→                    <Tooltip
+   354→                      cursor={{ stroke: "rgba(34,211,238,0.25)" }}
+   355→                      contentStyle={{ background: "oklch(0.2 0.03 253 / 97%)", border: "1px solid oklch(1 0 0 / 12%)", borderRadius: 10, fontSize: 12 }}
+   356→                      labelFormatter={(v) => `${Math.round(Number(v))} m MD`}
+   357→                      formatter={(val, name): [string, string] =>
+   358→                        name === FLEET_AVG_KEY
+   359→                          ? [`${fmtNum(Number(val), 2)} ${unit}`, "Fleet Avg"]
+   360→                          : [`${fmtNum(Number(val), 2)} ${unit}`, String(name)]
+   361→                      }
+   362→                    />
+   363→                    <Legend content={customLegend} />
+   364→                    {wellSeries.map((s, i) => (
+   365→                      <Line
+   366→                        key={s.wellCode}
+   367→                        type="monotone"
+   368→                        dataKey={s.wellCode}
+   369→                        name={s.wellCode}
+   370→                        stroke={CHART_COLORS[i % CHART_COLORS.length]}
+   371→                        strokeWidth={1.8}
+   372→                        dot={false}
+   373→                        connectNulls
+   374→                        strokeOpacity={hiddenSeries.has(s.wellCode) ? 0.08 : 1}
+   375→                        isAnimationActive={false}
+   376→                      />
+   377→                    ))}
+   378→                    <Line
+   379→                      type="monotone"
+   380→                      dataKey={FLEET_AVG_KEY}
+   381→                      name={FLEET_AVG_KEY}
+   382→                      stroke="#94a3b8"
+   383→                      strokeWidth={1.6}
+   384→                      strokeDasharray="6 4"
+   385→                      dot={false}
+   386→                      connectNulls
+   387→                      isAnimationActive={false}
+   388→                    />
+   389→                  </ComposedChart>
+   390→                </ResponsiveContainer>
+   391→              </div>
+   392→              <p className="mt-1 text-[9.5px] text-muted-foreground">
+   393→                Source: <span className="mono-num">GET /api/analytics/parameters?metric={metric}&amp;maxWells={maxWells}{scope !== "__all" ? "&amp;fieldId=…" : ""}</span> — Historical Data. Click legend entries to isolate series.
+   394→              </p>
+   395→            </>
+   396→          )}
+   397→        </div>
+   398→      </Panel>
+   399→
+   400→      {/* Per-well stat cards */}
+   401→      {!loading && !error && wellSeries.length > 0 && (
+   402→        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 stagger">
+   403→          {wellSeries.map((s, i) => (
+   404→            <button
+   405→              key={s.wellCode}
+   406→              type="button"
+   407→              onClick={() => navigateTo(`/app/well-intelligence?well=${s.wellCode}`)}
+   408→              className="glass-panel rounded-xl p-3 text-left relative overflow-hidden transition-all hover:-translate-y-0.5 hover:border-primary/30 focus-visible:outline-none group"
+   409→              aria-label={`Open ${s.wellCode} profile`}
+   410→            >
+   411→              <span className="absolute left-0 top-0 bottom-0 w-[3px]" style={{ background: CHART_COLORS[i % CHART_COLORS.length] }} />
+   412→              <div className="flex items-center justify-between gap-1.5">
+   413→                <span className="inline-flex items-center gap-1.5 text-xs font-semibold mono-num truncate">
+   414→                  <span className="h-2 w-2 rounded-full shrink-0" style={{ background: CHART_COLORS[i % CHART_COLORS.length] }} />
+   415→                  {s.wellCode}
+   416→                </span>
+   417→                <TrendIcon trend={s.stats.trend} />
+   418→              </div>
+   419→              <dl className="mt-2 space-y-1 text-[11px]">
+   420→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Min</dt><dd className="mono-num">{fmtNum(s.stats.min ?? undefined, 1)}</dd></div>
+   421→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Avg</dt><dd className="mono-num">{fmtNum(s.stats.avg ?? undefined, 1)}</dd></div>
+   422→                <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Max</dt><dd className="mono-num">{fmtNum(s.stats.max ?? undefined, 1)}</dd></div>
+   423→              </dl>
+   424→              <p className="mt-1.5 text-[9.5px] text-muted-foreground/70 uppercase tracking-wide">{unit}</p>
+   425→            </button>
+   426→          ))}
+   427→        </div>
+   428→      )}
+   429→
+   430→      {/* Benchmark strip */}
+   431→      {!loading && !error && wellSeries.length > 0 && (
+   432→        <div className="grid md:grid-cols-3 gap-4">
+   433→          <Panel title="Fleet Benchmark Summary" subtitle="computed across the loaded series (dashed reference)" className="md:col-span-1">
+   434→            <ul className="space-y-2 text-xs">
+   435→              <li className="flex items-center justify-between"><span className="text-muted-foreground">Fleet mean of avgs</span><span className="mono-num font-semibold">{fmtNum(avg(wellSeries.map((s) => s.stats.avg)), 2)} {unit}</span></li>
+   436→              <li className="flex items-center justify-between"><span className="text-muted-foreground">Best-series avg</span><span className="mono-num">{bestSeriesLabel(wellSeries, "avg", unit)}</span></li>
+   437→              <li className="flex items-center justify-between"><span className="text-muted-foreground">Highest peak</span><span className="mono-num">{bestSeriesLabel(wellSeries, "max", unit)}</span></li>
+   438→              <li className="pt-1 border-t border-border/60 text-[10.5px] text-muted-foreground leading-relaxed flex gap-1.5">
+   439→                <Waves className="h-3.5 w-3.5 shrink-0 text-slate-300 mt-0.5" />
+   440→                The dashed slate line on the overlay is the client-side average of all visible series per 50 m bucket.
+   441→              </li>
+   442→            </ul>
+   443→          </Panel>
+   444→
+   445→          {/* Trend / anomaly detection notes */}
+   446→          <Panel
+   447→            title="Trend & Anomaly Detection Notes"
+   448→            subtitle="heuristic thresholds: strong trend vs stable · peak > 1.6× fleet median"
+   449→            className="md:col-span-2"
+   450→            actions={<AILabel kind="AI_ANALYSIS" />}
+   451→          >
+   452→            {anomalyNotes.length === 0 ? (
+   453→              <StateBlock kind="empty" title="No anomalies flagged" message="All series sit within neutral trends and fleet-median peak bounds." />
+   454→            ) : (
+   455→              <ul className="space-y-1.5 max-h-[168px] overflow-y-auto scrollbar-thin pr-1">
+   456→                {anomalyNotes.map((n) => (
+   457→                  <li key={n.code} className="flex items-start gap-2 rounded-lg border border-border/60 bg-secondary/30 px-2.5 py-2">
+   458→                    {n.severity === "high" ? <AlertTriangle className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5" /> : <TrendingUp className="h-3.5 w-3.5 text-cyan-300 shrink-0 mt-0.5" />}
+   459→                    <p className="text-[11px] leading-relaxed">
+   460→                      <button type="button" className="mono-num font-semibold text-cyan-200 hover:underline" onClick={() => navigateTo(`/app/well-intelligence?well=${n.code}`)}>{n.code}</button>
+   461→                      {" — "}
+   462→                      {n.reasons.join("; ")}.
+   463→                    </p>
+   464→                  </li>
+   465→                ))}
+   466→                <li className="flex items-start gap-1.5 pt-1 text-[9.5px] text-muted-foreground">
+   467→                  {wellSeries.filter((s) => s.stats.trend === "DOWN").length > 0 ? <TrendingDown className="h-3 w-3 mt-0.5 shrink-0" /> : null}
+   468→                  Directional trend = first-10 vs last-10 sample means from the upstream statistics endpoint (Historical Data); exceedance test is client-side (AI Analysis).
+   469→                </li>
+   470→              </ul>
+   471→            )}
+   472→          </Panel>
+   473→        </div>
+   474→      )}
+   475→
+   476→      {/* Events vs depth scatter */}
+   477→      <Panel
+   478→        title="Historical Events vs Depth — Severity Scatter"
+   479→        subtitle={`${events.length} indexed events · Y grouped by event type, sized by duration`}
+   480→        dense
+   481→        actions={
+   482→          eventsLoading ? <Badge variant="secondary" className="text-[9px]">loading…</Badge> : (
+   483→            <Button variant="ghost" size="sm" className="text-xs" onClick={() => navigateTo("/app/knowledge-base?tab=events")}>
+   484→              Open Events Explorer
+   485→            </Button>
+   486→          )
+   487→        }
+   488→      >
+   489→        <div className="p-3">
+   490→          {eventsLoading && events.length === 0 ? (
+   491→            <StateBlock kind="loading" />
+   492→          ) : eventsError && events.length === 0 ? (
+   493→            <StateBlock
+   494→              kind="error" title="Events failed to load" message={eventsError}
+   495→              action={<Button variant="outline" size="sm" onClick={() => void loadEvents()}>Retry</Button>}
+   496→            />
+   497→          ) : events.length === 0 ? (
+   498→            <StateBlock kind="empty" title="No historical events" message="No drilling events indexed yet." />
+   499→          ) : (
+   500→            <>
+   501→              <div style={{ height: 380 }}>
+   502→                <ResponsiveContainer width="100%" height="100%">
+   503→                  <ScatterChart margin={{ top: 8, right: 16, bottom: 4, left: 118 }}>
+   504→                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.12)" />
+   505→                    <XAxis
+   506→                      type="number" dataKey="x" domain={["dataMin", "dataMax"]} tickMargin={6}
+   507→                      tickLine={false} axisLine={false} fontSize={10} tickFormatter={(v: number) => `${Math.round(v)}`}
+   508→                      label={{ value: "Depth (m MD)", position: "insideBottom", offset: -2, fontSize: 10, fill: "rgb(148 163 184)", dy: 8 }}
+   509→                    />
+   510→                    <YAxis
+   511→                      type="number" dataKey="y" domain={[-0.6, Math.max(0.6, eventRows.ordered.length - 0.4)]}
+   512→                      ticks={catTicks} tickLine={false} axisLine={false} fontSize={9.5} width={112}
+   513→                      tickFormatter={(v: number) => shortLabel(eventRows.ordered[v])}
+   514→                    />
+   515→                    <ZAxis type="number" dataKey="z" range={[30, 240]} />
+   516→                    <Tooltip
+   517→                      cursor={{ strokeDasharray: "4 3", stroke: "rgba(34,211,238,0.3)" }}
+   518→                      contentStyle={{ background: "oklch(0.2 0.03 253 / 97%)", border: "1px solid oklch(1 0 0 / 12%)", borderRadius: 10, fontSize: 12 }}
+   519→                      content={<EventTip />}
+   520→                    />
+   521→                    <Legend
+   522→                      verticalAlign="top" align="right" height={26} iconType="circle" iconSize={8}
+   523→                      formatter={(v: string) => <span className="text-[10.5px] text-foreground/85">{v}</span>}
+   524→                    />
+   525→                    {SEVERITIES.filter((sev) => (scatterBySeverity.get(sev)?.length ?? 0) > 0).map((sev) => (
+   526→                      <Scatter
+   527→                        key={sev}
+   528→                        name={`${sev.charAt(0)}${sev.slice(1).toLowerCase()} severity`}
+   529→                        data={scatterBySeverity.get(sev)}
+   530→                        fill={riskColor(sev)}
+   531→                        fillOpacity={0.62}
+   532→                        stroke={riskColor(sev)}
+   533→                        strokeOpacity={0.9}
+   534→                        isAnimationActive={false}
+   535→                      />
+   536→                    ))}
+   537→                  </ScatterChart>
+   538→                </ResponsiveContainer>
+   539→              </div>
+   540→              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+   541→                <span className="text-[9.5px] text-muted-foreground mr-1">Severity legend:</span>
+   542→                {SEVERITIES.map((sev) => (
+   543→                  <RiskChip key={sev} level={sev} />
+   544→                ))}
+   545→                <span className="ml-auto text-[9.5px] text-muted-foreground">
+   546→                  Bubble size scales with incident duration. Source: <span className="mono-num">GET /api/events?limit=300</span>.
+   547→                </span>
+   548→              </div>
+   549→            </>
+   550→          )}
+   551→        </div>
+   552→      </Panel>
+   553→
+   554→      <div className="rounded-xl border border-dashed border-border/60 px-4 py-3 text-[10px] text-muted-foreground leading-relaxed">
+   555→        {DEMO_DATA_NOTICE} {AI_DISCLAIMER}
+   556→      </div>
+   557→    </div>
+   558→  );
+   559→}
+   560→
+   561→// ---------------- helpers ----------------
+   562→
+   563→function avg(vals: Array<number | null>): number | null {
+   564→  const xs = vals.filter((v): v is number => v != null);
+   565→  if (!xs.length) return null;
+   566→  return Math.round((xs.reduce((s, v) => s + v, 0) / xs.length) * 100) / 100;
+   567→}
+   568→
+   569→function bestSeriesLabel(series: ParamSeries[], key: "avg" | "max", unit: string): string {
+   570→  let best: ParamSeries | null = null;
+   571→  for (const s of series) {
+   572→    const v = s.stats[key];
+   573→    if (v == null) continue;
+   574→    if (!best || (best.stats[key] ?? -Infinity) < v) best = s;
+   575→  }
+   576→  if (!best) return "—";
+   577→  return `${fmtNum(best.stats[key], 1)} ${unit} · ${best.wellCode}`;
+   578→}
+   579→
+   580→function shortLabel(typeKey?: string): string {
+   581→  if (!typeKey) return "";
+   582→  const label = EVENT_LABELS[typeKey] ?? typeKey;
+   583→  return label.length > 20 ? `${label.slice(0, 19)}…` : label;
+   584→}
+   585→
+   586→/** Custom tooltip for the events scatter — reads the embedded event object. */
+   587→function EventTip(props: { active?: boolean; payload?: Array<{ payload?: { ev?: EventItem } }> }) {
+   588→  if (!props.active || !props.payload || props.payload.length === 0) return null;
+   589→  const ev = props.payload[0]?.payload?.ev;
+   590→  if (!ev) return null;
+   591→  return (
+   592→    <div className="rounded-lg border border-border/70 bg-background/95 px-3 py-2 text-xs shadow-xl max-w-[280px]">
+   593→      <div className="flex items-center gap-2 mb-1">
+   594→        <span className="mono-num font-semibold text-cyan-200">{ev.wellCode}</span>
+   595→        <RiskChip level={ev.severity} />
+   596→        <span className="ml-auto text-[10px] text-muted-foreground mono-num">{new Date(ev.dateOccurred).toISOString().slice(0, 10)}</span>
+   597→      </div>
+   598→      <p className="font-medium">{EVENT_LABELS[ev.eventType] ?? ev.eventType}</p>
+   599→      <p className="text-muted-foreground mt-0.5">@ {fmtNum(ev.depthMdM)} m MD · {fmtNum(ev.durationHr, 1)} h{ev.formationName ? ` · ${ev.formationName}` : ""}</p>
+   600→      {ev.description && <p className="mt-1 text-[11px] text-foreground/75 line-clamp-3 leading-relaxed">{ev.description}</p>}
+   601→      {ev.costImpactUsd != null && (
+   602→        <p className="mt-1 text-[10px] mono-num text-amber-300/90">Cost impact ${fmtNum(ev.costImpactUsd)}</p>
+   603→      )}
+   604→    </div>
+   605→  );
+   606→}
+   607→

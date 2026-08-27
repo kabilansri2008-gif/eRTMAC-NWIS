@@ -24,6 +24,10 @@ const DashboardView = viewLoader(() => import("@/components/views/dashboard-view
 const WellIntelligenceView = viewLoader(() => import("@/components/views/well-intelligence-view"));
 const WellMapView = viewLoader(() => import("@/components/views/well-map-view"));
 const OffsetWellsView = viewLoader(() => import("@/components/views/offset-wells-view"));
+const AntiCollisionView = viewLoader(() => import("@/components/views/anti-collision-view"));
+const BenchmarkingView = viewLoader(() => import("@/components/views/benchmarking-view"));
+const ProgramsView = viewLoader(() => import("@/components/views/programs-view"));
+const CostEstimatorView = viewLoader(() => import("@/components/views/cost-estimator-view"));
 const RiskIntelligenceView = viewLoader(() => import("@/components/views/risk-intelligence-view"));
 const DrillingAnalyticsView = viewLoader(() => import("@/components/views/drilling-analytics-view"));
 const KnowledgeBaseView = viewLoader(() => import("@/components/views/knowledge-base-view"));
@@ -42,6 +46,10 @@ const ROUTE_VIEWS: Record<string, React.ComponentType> = {
   "well-intelligence": WellIntelligenceView,
   "well-map": WellMapView,
   "offset-wells": OffsetWellsView,
+  "anti-collision": AntiCollisionView,
+  benchmarking: BenchmarkingView,
+  programs: ProgramsView,
+  "cost-estimator": CostEstimatorView,
   "risk-intelligence": RiskIntelligenceView,
   "drilling-analytics": DrillingAnalyticsView,
   "knowledge-base": KnowledgeBaseView,

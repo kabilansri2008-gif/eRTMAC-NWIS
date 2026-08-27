@@ -5,6 +5,7 @@ import {
   LayoutDashboard, DatabaseZap, MapPinned, Radar, ShieldAlert, LineChart,
   BookOpenText, Bot, FileText, HardDriveDownload, FlaskConical, Box,
   BellRing, BrainCircuit, Settings2, UserCog, ChevronLeft, LogOut, UserRound,
+  Spline, Trophy, Layers, Calculator,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/lib/store";
@@ -22,13 +23,17 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "well-intelligence", route: "/app/well-intelligence", label: "Well Intelligence", icon: DatabaseZap },
   { key: "well-map", route: "/app/well-map", label: "Well Map", icon: MapPinned },
   { key: "offset-wells", route: "/app/offset-wells", label: "Offset Wells", icon: Radar },
+  { key: "anti-collision", route: "/app/anti-collision", label: "Anti-Collision", icon: Spline },
   { key: "risk-intelligence", route: "/app/risk-intelligence", label: "Risk Intelligence", icon: ShieldAlert },
   { key: "drilling-analytics", route: "/app/drilling-analytics", label: "Drilling Analytics", icon: LineChart },
+  { key: "benchmarking", route: "/app/benchmarking", label: "Performance Benchmarking", icon: Trophy },
+  { key: "programs", route: "/app/programs", label: "Drilling Programs", icon: Layers },
   { key: "knowledge-base", route: "/app/knowledge-base", label: "Knowledge Base", icon: BookOpenText },
   { key: "ai-assistant", route: "/app/ai-assistant", label: "AI Drilling Assistant", icon: Bot },
   { key: "reports", route: "/app/reports", label: "Reports", icon: FileText },
   { key: "data-management", route: "/app/data-management", label: "Data Management", icon: HardDriveDownload },
   { key: "scenarios", route: "/app/scenarios", label: "Scenarios", icon: FlaskConical },
+  { key: "cost-estimator", route: "/app/cost-estimator", label: "Time & Cost Estimator", icon: Calculator },
   { key: "visualization-3d", route: "/app/visualization-3d", label: "3D Visualization", icon: Box },
   { key: "alerts", route: "/app/alerts", label: "Alerts", icon: BellRing },
   { key: "model-intelligence", route: "/app/model-intelligence", label: "Model Intelligence", icon: BrainCircuit },

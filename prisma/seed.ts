@@ -77,11 +77,11 @@ const FORMATIONS = [
 
 // ---------- fields ----------
 const FIELDS = [
-  { code: "FIELD_ALPHA", name: "Field Alpha", country: "Demo Region", basin: "Synthetic Basin A", centerLat: 24.48, centerLng: 54.35, areaKm2: 420, desc: "Clastic-dominated producer with zubair reservoir development" },
-  { code: "FIELD_BETA", name: "Field Beta", country: "Demo Region", basin: "Synthetic Basin B", centerLat: 25.11, centerLng: 55.2, areaKm2: 510, desc: "Deep carbonate/high-pressure exploration fairway" },
-  { code: "FIELD_GAMMA", name: "Field Gamma", country: "Demo Region", basin: "Synthetic Basin C", centerLat: 23.95, centerLng: 53.62, areaKm2: 380, desc: "Shale-prone sequence with known instability windows" },
-  { code: "FIELD_DELTA", name: "Field Delta", country: "Demo Region", basin: "Synthetic Basin D", centerLat: 24.9, centerLng: 52.95, areaKm2: 300, desc: "Deviated development drilling; hole-cleaning sensitive" },
-  { code: "FIELD_OMEGA", name: "Field Omega", country: "Demo Region", basin: "Synthetic Basin E", centerLat: 24.7, centerLng: 55.75, areaKm2: 460, desc: "Long-reach horizontal campaign field" },
+  { code: "FIELD_ALPHA", name: "Field Alpha", country: "India", basin: "Barmer Basin", centerLat: 25.05, centerLng: 71.45, areaKm2: 420, desc: "Onshore clastic producer in the Barmer graben, Rajasthan; fast-developing reservoir fairway near planned W-501" },
+  { code: "FIELD_BETA", name: "Field Beta", country: "India", basin: "Krishna-Godavari Basin", centerLat: 16.82, centerLng: 81.3, areaKm2: 510, desc: "Deep carbonate/high-pressure exploration fairway in the KG onshore trough, Andhra Pradesh" },
+  { code: "FIELD_GAMMA", name: "Field Gamma", country: "India", basin: "Cambay Basin", centerLat: 22.65, centerLng: 72.9, areaKm2: 380, desc: "Shale-prone sequence with known instability windows, Cambay graben, Gujarat" },
+  { code: "FIELD_DELTA", name: "Field Delta", country: "India", basin: "Cauvery Basin", centerLat: 10.95, centerLng: 78.75, areaKm2: 300, desc: "Deviated development drilling in the Cauvery basin, Tamil Nadu; hole-cleaning sensitive" },
+  { code: "FIELD_OMEGA", name: "Field Omega", country: "India", basin: "Upper Assam Basin", centerLat: 26.85, centerLng: 94.3, areaKm2: 460, desc: "Long-reach horizontal campaign field in the Upper Assam shelf" },
 ];
 
 const PRIMARY_BY_FIELD: Record<string, string> = {
@@ -235,8 +235,8 @@ async function main() {
   const planned = {
     code: "W-501",
     name: "NWIS Pioneer 501",
-    centerLat: 24.48,
-    centerLng: 54.35,
+    centerLat: 25.05,
+    centerLng: 71.45,
     tdM: 3450,
     type: "PLANNED",
     deviationType: "J",

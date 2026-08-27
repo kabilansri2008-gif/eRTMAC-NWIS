@@ -61,8 +61,14 @@ export function NwisMap({
     if (!containerRef.current || mapRef.current) return;
 
     const map = L.map(containerRef.current, {
-      center: [centerLat ?? 24.75, centerLng ?? 54.55],
-      zoom: 9,
+      center: [centerLat ?? 22.4, centerLng ?? 79.8],
+      zoom: centerLat != null ? 9 : 5,
+      minZoom: 4,
+      maxBounds: [
+        [5.6, 66.0],
+        [37.2, 99.0],
+      ],
+      maxBoundsViscosity: 0.85,
       zoomControl: true,
       preferCanvas: true,
       attributionControl: true,
@@ -70,6 +76,8 @@ export function NwisMap({
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
+      // Focused on the Indian subcontinent: dark filter applied via .leaflet-tile-pane CSS.
+      className: "india-basemap",
     }).addTo(map);
 
     layerRef.current = L.layerGroup().addTo(map);
@@ -87,18 +95,16 @@ export function NwisMap({
     if (!map || markers.length === 0) return;
     const lats = markers.map((m) => m.latitude);
     const lngs = markers.map((m) => m.longitude);
-    if (!markers.some((m) => !plannedWell || m.latitude !== plannedWell.latitude)) {
-      try {
-        map.fitBounds(
-          [
-            [Math.min(...lats), Math.min(...lngs)],
-            [Math.max(...lats), Math.max(...lngs)],
-          ],
-          { padding: [28, 28], maxZoom: 11 },
-        );
-      } catch {
-        /* noop */
-      }
+    try {
+      map.fitBounds(
+        [
+          [Math.min(...lats), Math.min(...lngs)],
+          [Math.max(...lats), Math.max(...lngs)],
+        ],
+        { padding: [28, 28], maxZoom: 11 },
+      );
+    } catch {
+      /* noop */
     }
   }, [markers.length]);
 
