@@ -27,11 +27,25 @@ export interface MapZone {
   depthToM: number;
 }
 
+export interface MapLandmarkItem {
+  id: string;
+  name: string;
+  country: string;
+  region: string;
+  scope: string; // INDIA | GLOBAL
+  isOffshore: boolean;
+  lat: number;
+  lng: number;
+  operator?: string | null;
+  note?: string | null;
+}
+
 const TYPE_HOLLOW = "PLANNED";
 
 export function NwisMap({
   markers,
   zones,
+  landmarks,
   plannedWell,
   selectedWell,
   onSelectWell,
@@ -43,6 +57,7 @@ export function NwisMap({
 }: {
   markers: MapMarker[];
   zones?: MapZone[];
+  landmarks?: MapLandmarkItem[];
   plannedWell?: { latitude: number; longitude: number; code: string } | null;
   selectedWell?: string | null;
   onSelectWell?: (code: string) => void;
@@ -55,6 +70,7 @@ export function NwisMap({
   const containerRef = React.useRef<HTMLDivElement>(null);
   const mapRef = React.useRef<L.Map | null>(null);
   const layerRef = React.useRef<L.LayerGroup | null>(null);
+  const landmarkLayerRef = React.useRef<L.LayerGroup | null>(null);
 
   // ---- init map once
   React.useEffect(() => {
@@ -63,12 +79,13 @@ export function NwisMap({
     const map = L.map(containerRef.current, {
       center: [centerLat ?? 22.4, centerLng ?? 79.8],
       zoom: centerLat != null ? 9 : 5,
-      minZoom: 4,
+      minZoom: 2,
       maxBounds: [
-        [5.6, 66.0],
-        [37.2, 99.0],
+        [-85, -179],
+        [85, 179],
       ],
-      maxBoundsViscosity: 0.85,
+      maxBoundsViscosity: 0.6,
+      worldCopyJump: true,
       zoomControl: true,
       preferCanvas: true,
       attributionControl: true,
@@ -81,6 +98,7 @@ export function NwisMap({
     }).addTo(map);
 
     layerRef.current = L.layerGroup().addTo(map);
+    landmarkLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
     return () => {
@@ -178,6 +196,33 @@ export function NwisMap({
     }
   }, [markers, zones, selectedWell, radiusKm, centerLat, centerLng, showZones, onSelectWell]);
 
+  // ---- draw real-geography landmark layer (reference locations)
+  React.useEffect(() => {
+    const map = mapRef.current;
+    const layer = landmarkLayerRef.current;
+    if (!map || !layer) return;
+    layer.clearLayers();
+    if (!landmarks || landmarks.length === 0) return;
+
+    for (const lm of landmarks) {
+      const isIndia = lm.scope !== "GLOBAL";
+      const cls = `lm-dot ${isIndia ? "lm-india" : "lm-global"}${lm.isOffshore ? " lm-off" : ""}`;
+      const html = `<div class="lm"><span class="${cls}"></span><span class="lm-label${isIndia ? "" : " lm-label-global"}">${lm.name}</span></div>`;
+      const icon = L.divIcon({ html, className: "nwis-landmark", iconSize: [0, 0], iconAnchor: [0, 0] });
+
+      L.marker([lm.lat, lm.lng], { icon, zIndexOffset: -800, keyboard: false })
+        .bindPopup(
+          `<div class="lm-popup"><b>${lm.name}</b><br/>` +
+            `<span style="opacity:.75">${lm.region} · ${lm.country}</span><br/>` +
+            (lm.operator ? `<span style="opacity:.9">Operator: ${lm.operator}</span><br/>` : "") +
+            (lm.note ? `<span style="opacity:.85">${lm.note}</span><br/>` : "") +
+            `<span style="opacity:.6">${lm.isOffshore ? "OFFSHORE" : "ONSHORE"} · real-geography reference</span></div>`,
+          { closeButton: true, offset: [6, 0] },
+        )
+        .addTo(layer);
+    }
+  }, [landmarks]);
+
   return (
     <div className={cn("nwis-map relative h-full w-full min-h-[320px]", className)}>
       {/* Legend */}
@@ -188,6 +233,14 @@ export function NwisMap({
         <LegendRow color="#ef4444" label="Critical" />
         <LegendRow color="#38bdf8" label="Planned well" />
         <LegendRow dashed label="Risk zone envelope" />
+        {(landmarks?.length ?? 0) > 0 && (
+          <>
+            <div className="border-t border-border/40 my-0.5" />
+            <LegendRow color="#fbbf24" label="India landmark · onshore" diamond />
+            <LegendRow color="#22d3ee" label="India landmark · offshore" diamond />
+            <LegendRow color="#94a3b8" label="Global reference" />
+          </>
+        )}
       </div>
       {!navigator.onLine && (
         <div className="absolute top-2 right-2 z-[500] glass-strong rounded-md px-2 py-1 text-[9px] text-muted-foreground">
@@ -199,15 +252,17 @@ export function NwisMap({
   );
 }
 
-function LegendRow({ color, label, dashed }: { color?: string; label: string; dashed?: boolean }) {
+function LegendRow({ color, label, dashed, diamond }: { color?: string; label: string; dashed?: boolean; diamond?: boolean }) {
   return (
     <div className="flex items-center gap-2 text-[10px] text-foreground/80">
       <span
-        className={cn("h-2.5 w-2.5 rounded-full border")}
+        className={cn("h-2.5 w-2.5 border")}
         style={{
           borderColor: color ?? "#94a3b8",
           background: color ? `${color}99` : "transparent",
           borderStyle: dashed ? "dashed" : "solid",
+          borderRadius: diamond ? "1px" : "9999px",
+          transform: diamond ? "rotate(45deg) scale(0.85)" : undefined,
         }}
       />
       {label}

@@ -295,3 +295,21 @@ Work Log:
 
 Stage Summary:
 - Entire platform geography is now India-labeled (Barmer/KG/Cambay/Cauvery/Upper-Assam) while every engineered storyline distance (94% W-103, 4-of-6 stuck-pipe cluster, zone windows) remains intact. Migration script kept in scripts/ for reproducibility.
+
+---
+Task ID: GEO-LANDMARKS
+Agent: coordinator (Z.ai Code)
+Task: Add real Indian oil & gas locations + global reference countries as map landmark layer (user-specified place list)
+
+Work Log:
+- New Prisma model MapLandmark {name, country, region, scope INDIA|GLOBAL, isOffshore, lat, lng, operator, note} + db push; dev server restarted to load regenerated client (first /api/landmarks call hit stale client → 500, restart fixed).
+- Seed + live migration (scripts/landmarks-and-rehome.mjs): 37 landmarks — India onshore (Digboi·Naharkatiya·Moran·Rudrasagar [OIL], Ankleshwar·Kalol·Mehsana·Cambay/Khambhat·Sanand [ONGC], Barmer [Cairn/Vedanta — Mangala·Bhagyam·Aishwarya], Narimanam·Kamalapuram [ONGC], Razole·Tatipaka [ONGC gas]) + India offshore (Mumbai High, Bassein/Vasai, Aliabet Is. [ONGC], KG-D6 [RIL+bp], Ravva [ONGC/Cairn]) + 18 global reference producers (Saudi Ghawar/Safaniya, US Permian, Russia W-Siberia, Iraq Rumaila, Kuwait Burgan, UAE Upper Zakum, Iran Ahvaz, China Daqing, Brazil pre-salt, Norway Johan Sverdrup, UK Forties, Nigeria Delta, Venezuela Orinoco, Kazakhstan Tengiz/Kashagan, Qatar North Field, Canada Athabasca, Mexico Cantarell, Algeria Hassi Messaoud) with operators & flagship-field notes.
+- Demo clusters re-homed rigidly onto the user's districts: GAMMA 22.65/72.90→23.20/72.55 (Kalol–Mehsana–Sanand), OMEGA 26.85/94.30→27.20/95.05 (Digboi/Naharkatiya/Moran/Rudrasagar), DELTA 10.95/78.75→10.82/79.45 (Narimanam/Kamalapuram), BETA 16.82/81.30→16.90/81.90 (Razole/Tatipaka, KG-D6 offshore SE); ALPHA stays Barmer. Field descriptions rewritten to name the real places. Storyline distances preserved (rigid shifts).
+- API GET /api/landmarks?scope=INDIA|GLOBAL|ALL[&country] (requireUser) → {items,total,indiaCount,globalCount,offshoreCount,note,classification:HISTORICAL_DATA}.
+- nwis-map.tsx: new landmarks prop → L.divIcon diamond/circle markers with tiny permanent labels (India onshore amber diamond, offshore cyan round, global slate dot) + click popups (region·country·operator·note·ONSHORE/OFFSHORE tag); world-bounds relaxation (minZoom 2, maxBounds ±85/±179, worldCopyJump) so "other main countries" reachable while default view stays India; legend rows added conditionally.
+- well-map-view.tsx: LANDMARKS scope Select (India / India offshore / Global / All / Off, default India), landmarks badge in filter bar, landmark count.
+- globals.css: .nwis-landmark styles incl. light-theme variants.
+- Verified in browser: India scope shows all 19 labels (Barmer sitting on the W-501 cluster, Gujarat five, Mumbai High/Bassein at sea, KG-D6/Ravva offshore, Narimanam, Naharkatiya); landmark popup renders operator+note (Razole: "Operator: ONGC — primarily natural gas"); Global scope + zoom-out shows world markers; badge counts 19→18; lint 0 problems; tsc clean in touched files; dev.log clean.
+
+Stage Summary:
+- Map now answers "add this place" fully: every listed Indian onshore & offshore location labeled with district + operator, demo wells physically sitting on them, and 18 major global oil countries pan-reachable. Real geography is reference-only; synthetic wells still carry DEMO notice.

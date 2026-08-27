@@ -77,11 +77,11 @@ const FORMATIONS = [
 
 // ---------- fields ----------
 const FIELDS = [
-  { code: "FIELD_ALPHA", name: "Field Alpha", country: "India", basin: "Barmer Basin", centerLat: 25.05, centerLng: 71.45, areaKm2: 420, desc: "Onshore clastic producer in the Barmer graben, Rajasthan; fast-developing reservoir fairway near planned W-501" },
-  { code: "FIELD_BETA", name: "Field Beta", country: "India", basin: "Krishna-Godavari Basin", centerLat: 16.82, centerLng: 81.3, areaKm2: 510, desc: "Deep carbonate/high-pressure exploration fairway in the KG onshore trough, Andhra Pradesh" },
-  { code: "FIELD_GAMMA", name: "Field Gamma", country: "India", basin: "Cambay Basin", centerLat: 22.65, centerLng: 72.9, areaKm2: 380, desc: "Shale-prone sequence with known instability windows, Cambay graben, Gujarat" },
-  { code: "FIELD_DELTA", name: "Field Delta", country: "India", basin: "Cauvery Basin", centerLat: 10.95, centerLng: 78.75, areaKm2: 300, desc: "Deviated development drilling in the Cauvery basin, Tamil Nadu; hole-cleaning sensitive" },
-  { code: "FIELD_OMEGA", name: "Field Omega", country: "India", basin: "Upper Assam Basin", centerLat: 26.85, centerLng: 94.3, areaKm2: 460, desc: "Long-reach horizontal campaign field in the Upper Assam shelf" },
+  { code: "FIELD_ALPHA", name: "Field Alpha", country: "India", basin: "Barmer Basin", centerLat: 25.05, centerLng: 71.45, areaKm2: 420, desc: "Barmer graben, Rajasthan — development drilling across the Mangala / Bhagyam / Aishwarya trend near planned W-501" },
+  { code: "FIELD_BETA", name: "Field Beta", country: "India", basin: "Krishna-Godavari Basin", centerLat: 16.9, centerLng: 81.9, areaKm2: 510, desc: "KG onshore gas-prone fairway around Razole & Tatipaka, East Godavari — high-pressure exploration, KG-D6 deepwater trend offshore" },
+  { code: "FIELD_GAMMA", name: "Field Gamma", country: "India", basin: "Cambay Basin", centerLat: 23.2, centerLng: 72.55, areaKm2: 380, desc: "Cambay basin fields of Gujarat — Kalol, Mehsana, Sanand, Cambay/Khambhat & Ankleshwar fairway; shale-prone instability windows" },
+  { code: "FIELD_DELTA", name: "Field Delta", country: "India", basin: "Cauvery Basin", centerLat: 10.82, centerLng: 79.45, areaKm2: 300, desc: "Cauvery basin development drilling around Narimanam (Nagapattinam) & Kamalapuram (Tiruvarur); deviated wells, hole-cleaning sensitive" },
+  { code: "FIELD_OMEGA", name: "Field Omega", country: "India", basin: "Upper Assam Basin", centerLat: 27.2, centerLng: 95.05, areaKm2: 460, desc: "Upper Assam shelf — the historic Digboi / Naharkatiya / Moran / Rudrasagar belt; long-reach horizontal campaign field" },
 ];
 
 const PRIMARY_BY_FIELD: Record<string, string> = {
@@ -731,6 +731,53 @@ async function main() {
     { fieldCode: "FIELD_OMEGA", formationName: "Nahr Umr Sandstone", riskType: "DIFFERENTIAL_STUCK", severity: "MEDIUM", probability: 0.44, confidence: 79, depthFromM: 2700, depthToM: 3400, evidenceWellCodes: JSON.stringify(DIFF_STUCK_OMEGA), evidenceCount: 3, description: "High overbalance across permeable streaks produced sticking tendencies." },
   ];
   await db.riskZone.createMany({ data: zones });
+
+  // ---------------- MAP LANDMARKS (real geography reference) ----------------
+  const LANDMARKS: Array<Parameters<typeof db.mapLandmark.createMany>[0]["data"][number]> = [
+    // ----- India · Onshore -----
+    { name: "Digboi", country: "India", region: "Tinsukia district, Assam", scope: "INDIA", isOffshore: false, lat: 27.39, lng: 95.42, operator: "Oil India Ltd · IOCL refinery", note: "Asia's oldest operating refinery (1901); birthplace of Indian oil." },
+    { name: "Naharkatiya", country: "India", region: "Dibrugarh district, Assam", scope: "INDIA", isOffshore: false, lat: 27.3, lng: 95.06, operator: "Oil India Ltd", note: "OIL's flagship Dibrugarh-area production belt." },
+    { name: "Moran", country: "India", region: "Dibrugarh district, Assam", scope: "INDIA", isOffshore: false, lat: 27.28, lng: 94.95, operator: "Oil India Ltd", note: "Historic OIL field adjacent to Naharkatiya complex." },
+    { name: "Rudrasagar", country: "India", region: "Sivasagar district, Assam", scope: "INDIA", isOffshore: false, lat: 26.99, lng: 94.73, operator: "Oil India Ltd", note: "Upper Assam shelf producer, Sivasagar district." },
+    { name: "Ankleshwar", country: "India", region: "Bharuch district, Gujarat", scope: "INDIA", isOffshore: false, lat: 21.67, lng: 73.0, operator: "ONGC", note: "Giant Cambay-basin oil field, producing since 1960." },
+    { name: "Kalol", country: "India", region: "Gandhinagar district, Gujarat", scope: "INDIA", isOffshore: false, lat: 23.3, lng: 72.5, operator: "ONGC", note: "Mature Cambay basin field in the Ahmedabad–Mehsana trench." },
+    { name: "Mehsana", country: "India", region: "Mehsana district, Gujarat", scope: "INDIA", isOffshore: false, lat: 23.59, lng: 72.37, operator: "ONGC", note: "North Gujarat asset hub (Sanand–Mehsana cluster)." },
+    { name: "Cambay / Khambhat", country: "India", region: "Anand district, Gujarat", scope: "INDIA", isOffshore: false, lat: 22.32, lng: 72.65, operator: "ONGC", note: "Namesake field of the Cambay basin; Gulf of Khambhat head." },
+    { name: "Sanand", country: "India", region: "Ahmedabad district, Gujarat", scope: "INDIA", isOffshore: false, lat: 22.98, lng: 72.38, operator: "ONGC", note: "Recent onshore discovery in the Ahmedabad block." },
+    { name: "Barmer", country: "India", region: "Barmer district, Rajasthan", scope: "INDIA", isOffshore: false, lat: 25.0, lng: 71.38, operator: "Cairn Oil & Gas (Vedanta)", note: "Home to the massive Mangala, Bhagyam and Aishwarya fields." },
+    { name: "Narimanam", country: "India", region: "Nagapattinam district, Tamil Nadu", scope: "INDIA", isOffshore: false, lat: 10.75, lng: 79.55, operator: "ONGC", note: "Cauvery basin onshore field & ONGC asset node." },
+    { name: "Kamalapuram", country: "India", region: "Tiruvarur district, Tamil Nadu", scope: "INDIA", isOffshore: false, lat: 10.77, lng: 79.35, operator: "ONGC", note: "Cauvery basin development area near Narimanam." },
+    { name: "Razole", country: "India", region: "East Godavari district, Andhra Pradesh", scope: "INDIA", isOffshore: false, lat: 16.77, lng: 81.85, operator: "ONGC", note: "Primarily natural gas — KG onshore gas hub." },
+    { name: "Tatipaka", country: "India", region: "East Godavari district, Andhra Pradesh", scope: "INDIA", isOffshore: false, lat: 16.9, lng: 81.95, operator: "ONGC", note: "Gas field with ONGC processing facility, East Godavari." },
+    // ----- India · Offshore -----
+    { name: "Mumbai High", country: "India", region: "Arabian Sea — 160 km off Mumbai", scope: "INDIA", isOffshore: true, lat: 19.4, lng: 71.3, operator: "ONGC", note: "India's largest offshore oilfield." },
+    { name: "Bassein / Vasai Field", country: "India", region: "Arabian Sea — north of Mumbai High", scope: "INDIA", isOffshore: true, lat: 19.75, lng: 71.9, operator: "ONGC", note: "Major gas-condensate complex north of Mumbai High." },
+    { name: "Aliabet Island", country: "India", region: "Gulf of Khambhat, Gujarat", scope: "INDIA", isOffshore: true, lat: 22.0, lng: 72.3, operator: "ONGC", note: "Heavy-oil field on the estuarine island, Gulf of Khambhat." },
+    { name: "KG-D6 Block", country: "India", region: "Bay of Bengal — deepwater off Kakinada, AP", scope: "INDIA", isOffshore: true, lat: 15.9, lng: 82.45, operator: "Reliance Industries + bp", note: "Flagship deepwater gas development (Dhirubhai-1&3, R-Cluster, MJ)." },
+    { name: "Ravva Field", country: "India", region: "Bay of Bengal — shallow water off Surasani Yanam, AP", scope: "INDIA", isOffshore: true, lat: 16.3, lng: 82.35, operator: "ONGC / Cairn JV", note: "Shallow-water oil & gas field, Krishna-Godavari PML." },
+    // ----- Global reference producers -----
+    { name: "Ghawar · Safaniya", country: "Saudi Arabia", region: "Eastern Province / Persian Gulf", scope: "GLOBAL", isOffshore: false, lat: 25.4, lng: 49.3, operator: "Saudi Aramco", note: "Ghawar: world's largest onshore field; Safaniya: largest offshore." },
+    { name: "Permian Basin", country: "United States", region: "West Texas / New Mexico", scope: "GLOBAL", isOffshore: false, lat: 31.9, lng: -102.1, operator: "ExxonMobil · Chevron · Occidental", note: "Largest US shale play (Midland & Delaware basins)." },
+    { name: "West Siberian Basin", country: "Russia", region: "Khanty-Mansi — Surgut area", scope: "GLOBAL", isOffshore: false, lat: 61.25, lng: 73.4, operator: "Rosneft · Gazprom Neft", note: "Samotlor & the giant West Siberian oil province." },
+    { name: "Rumaila", country: "Iraq", region: "Basra Governorate", scope: "GLOBAL", isOffshore: false, lat: 30.35, lng: 47.2, operator: "BP · PetroChina · SOMO", note: "One of the world's largest producing fields (Super-Giant)." },
+    { name: "Burgan", country: "Kuwait", region: "Southeast Kuwait", scope: "GLOBAL", isOffshore: false, lat: 29.07, lng: 47.85, operator: "Kuwait Oil Company", note: "Second-largest conventional oilfield ever discovered." },
+    { name: "Upper Zakum", country: "United Arab Emirates", region: "Offshore Abu Dhabi", scope: "GLOBAL", isOffshore: true, lat: 24.7, lng: 53.6, operator: "ADNOC", note: "Among the largest offshore fields globally." },
+    { name: "Ahvaz–Marun", country: "Iran", region: "Khuzestan", scope: "GLOBAL", isOffshore: false, lat: 31.3, lng: 48.7, operator: "NIOC", note: "Core of Iran's onshore Zagros production." },
+    { name: "Daqing", country: "China", region: "Heilongjiang Province", scope: "GLOBAL", isOffshore: false, lat: 46.6, lng: 125.1, operator: "PetroChina (CNPC)", note: "China's largest onshore field for six decades." },
+    { name: "Tupi / Búzios pre-salt", country: "Brazil", region: "Santos Basin — offshore Rio", scope: "GLOBAL", isOffshore: true, lat: -26.0, lng: -48.5, operator: "Petrobras", note: "World's deepest production — pre-salt carbonate reservoirs." },
+    { name: "Johan Sverdrup", country: "Norway", region: "North Sea (Utsira High)", scope: "GLOBAL", isOffshore: true, lat: 58.8, lng: 2.3, operator: "Equinor", note: "One of the largest North Sea discoveries; near-zero emissions power." },
+    { name: "Forties / UK North Sea", country: "United Kingdom", region: "North Sea — east of Aberdeen", scope: "GLOBAL", isOffshore: true, lat: 57.7, lng: 1.0, operator: "Apache (FPSO system)", note: "Iconic UKCS hub, producing since 1975." },
+    { name: "Niger Delta", country: "Nigeria", region: "Bonny / Port Harcourt offshore-onshore", scope: "GLOBAL", isOffshore: true, lat: 4.4, lng: 7.15, operator: "Shell · TotalEnergies · NNPC", note: "Africa's largest oil province, swamp & offshore belts." },
+    { name: "Orinoco Belt", country: "Venezuela", region: "Faja — José Antonio Anzoátegui", scope: "GLOBAL", isOffshore: false, lat: 10.0, lng: -64.0, operator: "PDVSA", note: "Largest extra-heavy oil accumulation on Earth." },
+    { name: "Tengiz · Kashagan", country: "Kazakhstan", region: "Caspian region", scope: "GLOBAL", isOffshore: false, lat: 44.5, lng: 52.6, operator: "TCO (Chevron) · NCOC", note: "Giant onshore Tengiz + Caspian offshore Kashagan." },
+    { name: "North Field", country: "Qatar", region: "Persian Gulf — offshore Qatar", scope: "GLOBAL", isOffshore: true, lat: 25.9, lng: 52.0, operator: "QatarEnergy", note: "Largest non-associated gas field in the world (LNG powerhouse)." },
+    { name: "Athabasca Oil Sands", country: "Canada", region: "Fort McMurray, Alberta", scope: "GLOBAL", isOffshore: false, lat: 57.0, lng: -111.6, operator: "Suncor · CNRL · Cenovus", note: "Largest bitumen reserves; mined & in-situ SAGD." },
+    { name: "Cantarell", country: "Mexico", region: "Bay of Campeche — offshore", scope: "GLOBAL", isOffshore: true, lat: 19.3, lng: -92.3, operator: "PEMEX", note: "Once the world's fastest-declining giant, now nitrogen-assisted." },
+    { name: "Hassi Messaoud", country: "Algeria", region: "Northern Sahara", scope: "GLOBAL", isOffshore: false, lat: 31.67, lng: 6.07, operator: "Sonatrach", note: "Algeria's largest onshore oilfield." },
+  ];
+  await db.mapLandmark.deleteMany();
+  await db.mapLandmark.createMany({ data: LANDMARKS });
+  console.log(`Landmarks seeded: ${LANDMARKS.length}`);
 
   // ---------------- ALERTS ----------------
   await db.alertItem.createMany({

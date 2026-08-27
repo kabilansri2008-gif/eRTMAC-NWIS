@@ -483,6 +483,23 @@ model CostEstimate {
   @@index([plannedWellCode])
 }
 
+model MapLandmark {
+  id         String   @id @default(cuid())
+  name       String
+  country    String
+  region     String // state / district / basin context
+  scope      String   @default("INDIA") // INDIA | GLOBAL
+  isOffshore Boolean  @default(false)
+  lat        Float
+  lng        Float
+  operator   String?
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@index([scope])
+  @@index([country])
+}
+
 model SystemConfig {
   id            String   @id @default("singleton")
   orgName       String   @default("eRTMAC Energy")

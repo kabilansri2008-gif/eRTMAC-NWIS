@@ -316,3 +316,38 @@
 .light .recharts-cartesian-grid line { stroke: oklch(0.3 0.02 250 / 12%); }
 .recharts-text { fill: oklch(0.65 0.02 245); font-size: 10.5px; }
 .light .recharts-text { fill: oklch(0.45 0.03 250); }
+
+/* ---- Real-geography landmark layer ---- */
+.nwis-landmark { pointer-events: auto; }
+.nwis-landmark .lm {
+  position: absolute; transform: translate(-50%, -50%);
+  display: flex; align-items: center; gap: 4px; white-space: nowrap;
+}
+.nwis-landmark .lm-dot {
+  width: 9px; height: 9px; flex-shrink: 0;
+  transform: rotate(45deg);
+  border: 1.5px solid; border-radius: 1px;
+  box-shadow: 0 0 6px 1px rgb(0 0 0 / 45%);
+}
+.nwis-landmark .lm-india { background: rgb(251 191 36 / 85%); border-color: #fde68a; }
+.nwis-landmark .lm-off {
+  border-radius: 9999px; transform: none;
+  background: rgb(34 211 238 / 70%); border-color: #67e8f9;
+}
+.nwis-landmark .lm-global {
+  border-radius: 9999px; transform: none;
+  width: 7px; height: 7px;
+  background: rgb(148 163 184 / 80%); border-color: #cbd5e1;
+}
+.nwis-landmark .lm-label {
+  font-size: 9px; font-weight: 600; letter-spacing: 0.04em;
+  color: oklch(0.93 0.05 85);
+  text-shadow: 0 1px 3px rgb(0 0 0 / 90%), 0 0 2px rgb(0 0 0 / 80%);
+  opacity: 0.92;
+}
+.light .nwis-landmark .lm-label { color: oklch(0.35 0.06 60); text-shadow: 0 1px 2px rgb(255 255 255 / 90%); }
+.nwis-landmark .lm-label-global { color: oklch(0.82 0.02 250); font-weight: 500; font-size: 8.5px; opacity: 0.8; }
+.light .nwis-landmark .lm-label-global { color: oklch(0.45 0.03 250); }
+.nwis-landmark .lm-popup { font-size: 11px; line-height: 1.5; max-width: 240px; }
+/* Hide landmark labels when zoomed far out to avoid clutter */
+.nwis-map .leaflet-zoom-animated .lm-label { transition: opacity 0.2s ease; }

@@ -38,6 +38,10 @@ interface Zone {
   lat: number | null; lng: number | null; radiusM: number | null; evidenceWellCodes: string[]; evidenceCount: number;
   description: string;
 }
+interface Landmark {
+  id: string; name: string; country: string; region: string; scope: string;
+  isOffshore: boolean; lat: number; lng: number; operator?: string | null; note?: string | null;
+}
 
 interface WellDetailLite {
   profile: {
@@ -73,6 +77,8 @@ export default function WellMapView() {
   const [search, setSearch] = React.useState("");
   const [radiusKm, setRadiusKm] = React.useState<number | null>(null);
   const [showZones, setShowZones] = React.useState(true);
+  const [landmarks, setLandmarks] = React.useState<Landmark[]>([]);
+  const [landmarkScope, setLandmarkScope] = React.useState("INDIA");
   const [formationsList, setFormationsList] = React.useState<string[]>([]);
 
   // selection panel
@@ -118,6 +124,19 @@ export default function WellMapView() {
       .then((d) => setFormationsList(d.formations.map((f) => f.name)))
       .catch(() => undefined);
   }, []);
+
+  // real-geography landmark layer (loaded once)
+  React.useEffect(() => {
+    api.get<{ items: Landmark[]; total: number; note: string }>("/api/landmarks?scope=ALL")
+      .then((d) => setLandmarks(d.items))
+      .catch(() => undefined);
+  }, []);
+
+  const visibleLandmarks = React.useMemo(() => {
+    if (landmarkScope === "OFF") return [];
+    if (landmarkScope === "ALL") return landmarks;
+    return landmarks.filter((l) => (landmarkScope === "INDIA_OFFSHORE" ? l.scope === "INDIA" && l.isOffshore : l.scope === landmarkScope));
+  }, [landmarks, landmarkScope]);
 
   // select from query param
   React.useEffect(() => {
@@ -193,10 +212,25 @@ export default function WellMapView() {
           Risk zones
         </label>
 
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Landmarks</span>
+          <Select value={landmarkScope} onValueChange={setLandmarkScope}>
+            <SelectTrigger size="sm" className="h-8 text-xs w-[110px]" aria-label="Landmark layer"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="INDIA">India</SelectItem>
+              <SelectItem value="INDIA_OFFSHORE">India offshore</SelectItem>
+              <SelectItem value="GLOBAL">Global</SelectItem>
+              <SelectItem value="ALL">All</SelectItem>
+              <SelectItem value="OFF">Off</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+
         <div className="ml-auto flex items-center gap-2">
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
           <Badge variant="secondary" className="mono-num text-[10px]">{visible.length} wells</Badge>
           <Badge variant="secondary" className="mono-num text-[10px]">{zones.length} zones</Badge>
+          {visibleLandmarks.length > 0 && <Badge variant="secondary" className="mono-num text-[10px]">{visibleLandmarks.length} landmarks</Badge>}
         </div>
       </div>
 
@@ -210,6 +244,7 @@ export default function WellMapView() {
           <NwisMap
             markers={visible}
             zones={showZones ? zones : []}
+            landmarks={visibleLandmarks}
             plannedWell={plannedWell}
             selectedWell={selected}
             onSelectWell={(code) => setSelected(code)}
