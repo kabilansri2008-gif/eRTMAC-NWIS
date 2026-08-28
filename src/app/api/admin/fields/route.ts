@@ -17,11 +17,11 @@ export async function POST(req: NextRequest) {
       data: {
         code,
         name,
-        centerLat: num(body.centerLat, 24.6)!,
-        centerLng: num(body.centerLng, 54.7)!,
+        centerLat: num(body.centerLat, 20.0)!,
+        centerLng: num(body.centerLng, 0.0)!,
         areaKm2: num(body.areaKm2, 300)!,
-        basin: body.basin ?? "Synthetic Basin",
-        country: body.country ?? "India",
+        basin: body.basin ?? "Unknown Basin",
+        country: body.country ?? "Global",
         description: body.description ?? "Created via NWIS admin panel.",
       },
     });

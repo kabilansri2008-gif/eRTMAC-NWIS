@@ -63,11 +63,11 @@ export async function GET(req: NextRequest) {
     if (depthMax != null) markers = markers.filter((m) => m.tdM <= depthMax);
     if (yearMin != null) markers = markers.filter((m) => (m.year ?? 0) >= yearMin);
 
-    // compute distance to planned W-501 for context when present
-    const planned = wells.find((w) => w.code === "W-501");
+    // compute distance to planned well for context when present
+    const planned = wells.find((w) => w.isPlanned || w.type === "PLANNED");
     if (planned && centerLat == null) {
       markers = markers.map((m) =>
-        m.code === "W-501"
+        m.code === planned.code
           ? m
           : { ...m, distanceToPlannedKm: Math.round(distanceKm(planned.latitude, planned.longitude, m.latitude, m.longitude) * 100) / 100 },
       );

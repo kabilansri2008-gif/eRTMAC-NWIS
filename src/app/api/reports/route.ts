@@ -11,7 +11,7 @@ async function buildReportSections(reportType: string, plannedCode: string | nul
 
   // Similarity table
   let sims = await db.similarityCache.findMany({
-    where: { targetCode: plannedCode ?? "W-501" },
+    where: { targetCode: plannedCode ?? "BARMER-P501" },
     orderBy: { overall: "desc" },
     take: 6,
   });
@@ -82,7 +82,7 @@ async function buildReportSections(reportType: string, plannedCode: string | nul
   });
 
   // Risk zones & predictions
-  const preds = await db.riskPrediction.findMany({ where: { plannedWellCode: target?.code ?? "W-501" }, orderBy: { probability: "desc" }, take: 5 });
+  const preds = await db.riskPrediction.findMany({ where: { plannedWellCode: target?.code ?? "BARMER-P501" }, orderBy: { probability: "desc" }, take: 5 });
   sections.push({
     key: "risk",
     heading: "Risk Zones & Model Predictions",
@@ -149,14 +149,14 @@ export async function POST(req: NextRequest) {
     const reportType = ["OFFSET_WELL", "RISK_ASSESSMENT", "WELL_COMPARISON", "LESSONS_LEARNED", "PRE_DRILLING_INTELLIGENCE"].includes(body.reportType)
       ? body.reportType
       : "PRE_DRILLING_INTELLIGENCE";
-    const plannedCode = body.plannedWellCode ? String(body.plannedWellCode).toUpperCase() : reportType === "WELL_COMPARISON" ? null : "W-501";
+    const plannedCode = body.plannedWellCode ? String(body.plannedWellCode).toUpperCase() : reportType === "WELL_COMPARISON" ? null : "BARMER-P501";
     const wellCodes: string[] = Array.isArray(body.wellCodes) ? body.wellCodes.map((w: string) => w.toUpperCase()) : [];
 
     if (!plannedCode && wellCodes.length < 2) throw new ApiError(400, "Well comparison reports require at least two wells.");
 
     const sections = await buildReportSections(reportType, plannedCode, wellCodes);
 
-    const sims = await db.similarityCache.findMany({ where: { targetCode: plannedCode ?? "W-501" }, take: 3, orderBy: { overall: "desc" } });
+    const sims = await db.similarityCache.findMany({ where: { targetCode: plannedCode ?? "BARMER-P501" }, take: 3, orderBy: { overall: "desc" } });
     const titleMap: Record<string, string> = {
       OFFSET_WELL: "Offset Well Intelligence Report",
       RISK_ASSESSMENT: "Risk Assessment Report",

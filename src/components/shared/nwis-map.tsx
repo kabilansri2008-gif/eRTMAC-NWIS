@@ -96,6 +96,10 @@ export function NwisMap({
   const landmarkLayerRef = React.useRef<L.LayerGroup | null>(null);
   const scoutLayerRef = React.useRef<L.LayerGroup | null>(null);
   const onPinRef = React.useRef(onMapPin);
+  /** True once fitBounds has been called at least once; prevents filter changes from snapping the view. */
+  const hasFitRef = React.useRef(false);
+  /** True once the user has manually zoomed/panned; prevents any automatic re-centering after that. */
+  const userInteractedRef = React.useRef(false);
   React.useEffect(() => {
     onPinRef.current = onMapPin;
   }, [onMapPin]);
@@ -107,14 +111,10 @@ export function NwisMap({
     if (!container || mapRef.current) return;
 
     const map = L.map(container, {
-      center: [centerLat ?? 22.4, centerLng ?? 79.8],
-      zoom: centerLat != null ? 9 : 5,
-      minZoom: 2,
-      maxBounds: [
-        [-85, -179],
-        [85, 179],
-      ],
-      maxBoundsViscosity: 0.6,
+      center: [centerLat ?? 20, centerLng ?? 10],
+      zoom: centerLat != null ? 7 : 2,
+      minZoom: 1,
+      maxZoom: 18,
       worldCopyJump: true,
       zoomControl: true,
       preferCanvas: true,
@@ -123,9 +123,12 @@ export function NwisMap({
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       maxZoom: 18,
-      // Focused on the Indian subcontinent: dark filter applied via .leaflet-tile-pane CSS.
-      className: "india-basemap",
+      className: "nwis-basemap",
     }).addTo(map);
+
+    // Track user interactions so we never snap the view after manual zoom/pan
+    map.on("zoomstart", () => { userInteractedRef.current = true; });
+    map.on("dragstart", () => { userInteractedRef.current = true; });
 
     layerRef.current = L.layerGroup().addTo(map);
     landmarkLayerRef.current = L.layerGroup().addTo(map);
@@ -158,10 +161,13 @@ export function NwisMap({
     };
   }, []);
 
-  // ---- fit bounds when markers change drastically (first load / field switch)
+  // ---- fit bounds ONLY on first load (not on filter changes that alter marker count)
   React.useEffect(() => {
     const map = mapRef.current;
     if (!map || markers.length === 0) return;
+    // Only auto-fit on the very first batch of markers, or when the user hasn't interacted yet.
+    if (hasFitRef.current && userInteractedRef.current) return;
+    hasFitRef.current = true;
     const lats = markers.map((m) => m.latitude);
     const lngs = markers.map((m) => m.longitude);
     try {
@@ -170,7 +176,8 @@ export function NwisMap({
           [Math.min(...lats), Math.min(...lngs)],
           [Math.max(...lats), Math.max(...lngs)],
         ],
-        { padding: [28, 28], maxZoom: 11 },
+        // maxZoom: 8 gives a wide global view when markers span the world
+        { padding: [28, 28], maxZoom: 8 },
       );
     } catch {
       /* noop */
@@ -235,12 +242,13 @@ export function NwisMap({
         className: isPlanned ? "pulse-dot" : undefined,
       });
 
+      const displayName = mk.name ? `${mk.name} (${mk.code})` : mk.code;
       const fluidTag = mk.fluidType ?? "";
       const scoutLine = sw
         ? `<br/><b style="color:${SIM_BAND_COLOR[sw.band]}">◉ ${sw.similarity}% Similar</b> · ${Math.round(sw.distanceKm * 10) / 10} km${sw.isBest ? " ★ best match" : ""}`
         : "";
       marker.bindTooltip(
-        `<b>${mk.code}</b>${isPlanned ? " · PLANNED" : ""}${fluidTag ? ` · ${fluidTag}` : ""}<br/>${mk.tdM != null ? `${Math.round(mk.tdM)} m` : ""}${!isPlanned && !sw && mk.distanceToPlannedKm != null ? ` · ${mk.distanceToPlannedKm} km` : ""}${scoutLine}<br/><span style="opacity:.7">${mk.riskLevel}</span>`,
+        `<b>${displayName}</b>${isPlanned ? " · PLANNED" : ""}${fluidTag ? ` · ${fluidTag}` : ""}<br/>${mk.tdM != null ? `${Math.round(mk.tdM)} m` : ""}${!isPlanned && !sw && mk.distanceToPlannedKm != null ? ` · ${mk.distanceToPlannedKm} km` : ""}${scoutLine}<br/><span style="opacity:.7">${mk.riskLevel}</span>`,
         { direction: "top", offset: [0, -4], opacity: 0.95 },
       );
 
@@ -253,10 +261,10 @@ export function NwisMap({
       if (isSelected || isPlanned || sw?.isBest) {
         marker.unbindTooltip();
         const label = sw?.isBest
-          ? `<b>${mk.code}</b> ★ ${sw.similarity}% Similar`
+          ? `<b>${displayName}</b> ★ ${sw.similarity}% Similar`
           : isPlanned
-            ? `<b>${mk.code}</b><br/><span style="opacity:.7">PLANNED WELL · click to inspect path context</span>`
-            : `<b>${mk.code}</b><br/><span style="opacity:.7">${mk.riskLevel}</span>`;
+            ? `<b>${displayName}</b><br/><span style="opacity:.7">PLANNED WELL · click to inspect path context</span>`
+            : `<b>${displayName}</b><br/><span style="opacity:.7">${mk.riskLevel}</span>`;
         marker.bindTooltip(label, {
           permanent: true, direction: "right", offset: [r + 2, 0],
           className: sw?.isBest ? "well-label scout-best-label" : "well-label",
@@ -265,20 +273,30 @@ export function NwisMap({
     }
   }, [markers, zones, selectedWell, radiusKm, centerLat, centerLng, showZones, onSelectWell, scout, scoutByCode]);
 
+  // Track previous scout coordinates to avoid unnecessary flyTo on zoom/re-render
+  const lastScoutRef = React.useRef<{ lat: number; lng: number } | null>(null);
+
   // ---- GeoScout layer: pin, scan ring, best-match connector
   React.useEffect(() => {
     const map = mapRef.current;
     const layer = scoutLayerRef.current;
     if (!map || !layer) return;
     layer.clearLayers();
-    if (!scout) return;
+    if (!scout) {
+      lastScoutRef.current = null;
+      return;
+    }
 
-    // Bring the pin into view — and zoom in from country-level views — so the
-    // scan result is immediately readable (e.g. "Scan nearby wells" from a
-    // place popup, or first click from the India-wide view).
-    const pinInView = map.getBounds().pad(-0.2).contains([scout.lat, scout.lng]);
-    if (map.getZoom() < 7 || !pinInView) {
-      map.flyTo([scout.lat, scout.lng], Math.max(map.getZoom(), 8), { duration: 0.9 });
+    const prev = lastScoutRef.current;
+    const moved = !prev || Math.abs(prev.lat - scout.lat) > 0.0001 || Math.abs(prev.lng - scout.lng) > 0.0001;
+    lastScoutRef.current = { lat: scout.lat, lng: scout.lng };
+
+    // Pan to pin only when pin location changes and is out of current viewport
+    if (moved) {
+      const pinInView = map.getBounds().pad(-0.1).contains([scout.lat, scout.lng]);
+      if (!pinInView) {
+        map.panTo([scout.lat, scout.lng], { animate: true });
+      }
     }
 
     // scan radius
@@ -329,9 +347,9 @@ export function NwisMap({
     if (!landmarks || landmarks.length === 0) return;
 
     for (const lm of landmarks) {
-      const isIndia = lm.scope !== "GLOBAL";
-      const cls = `lm-dot ${isIndia ? "lm-india" : "lm-global"}${lm.isOffshore ? " lm-off" : ""}`;
-      const html = `<div class="lm"><span class="${cls}"></span><span class="lm-label${isIndia ? "" : " lm-label-global"}">${lm.name}</span></div>`;
+      const isRegional = lm.scope !== "GLOBAL";
+      const cls = `lm-dot ${isRegional ? "lm-india" : "lm-global"}${lm.isOffshore ? " lm-off" : ""}`;
+      const html = `<div class="lm"><span class="${cls}"></span><span class="lm-label${isRegional ? "" : " lm-label-global"}">${lm.name}</span></div>`;
       const icon = L.divIcon({ html, className: "nwis-landmark", iconSize: [0, 0], iconAnchor: [0, 0] });
 
       L.marker([lm.lat, lm.lng], { icon, zIndexOffset: -800, keyboard: false })
@@ -370,8 +388,8 @@ export function NwisMap({
         {(landmarks?.length ?? 0) > 0 && (
           <>
             <div className="border-t border-border/40 my-0.5" />
-            <LegendRow color="#fbbf24" label="India landmark · onshore" diamond />
-            <LegendRow color="#22d3ee" label="India landmark · offshore" diamond />
+            <LegendRow color="#fbbf24" label="Regional landmark · onshore" diamond />
+            <LegendRow color="#22d3ee" label="Regional landmark · offshore" diamond />
             <LegendRow color="#94a3b8" label="Global reference" />
           </>
         )}

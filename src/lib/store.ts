@@ -39,7 +39,7 @@ export const useApp = create<AppState>()(
       setUser: (user) => set({ user }),
       currentFieldId: null,
       setCurrentField: (currentFieldId) => set({ currentFieldId }),
-      plannedWellCode: "W-501",
+      plannedWellCode: "BARMER-P501",
       setPlannedWellCode: (plannedWellCode) => set({ plannedWellCode }),
       units: "METRIC",
       setUnits: (units) => set({ units }),

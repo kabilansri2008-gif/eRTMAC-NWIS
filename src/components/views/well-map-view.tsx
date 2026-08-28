@@ -74,13 +74,13 @@ export default function WellMapView() {
   const [risk, setRisk] = React.useState("ALL");
   const [wellType, setWellType] = React.useState("ALL");
   const [formation, setFormation] = React.useState("ALL");
-  const [depthMax, setDepthMax] = React.useState(4500);
-  const [yearMin, setYearMin] = React.useState(2013);
+  const [depthMax, setDepthMax] = React.useState(6000);
+  const [yearMin, setYearMin] = React.useState(2010);
   const [search, setSearch] = React.useState("");
   const [radiusKm, setRadiusKm] = React.useState<number | null>(null);
   const [showZones, setShowZones] = React.useState(true);
   const [landmarks, setLandmarks] = React.useState<Landmark[]>([]);
-  const [landmarkScope, setLandmarkScope] = React.useState("INDIA");
+  const [landmarkScope, setLandmarkScope] = React.useState("ALL");
   const [formationsList, setFormationsList] = React.useState<string[]>([]);
 
   // selection panel
@@ -223,7 +223,7 @@ export default function WellMapView() {
       <div className="no-print">
         <PageHeader
           title="Well Map"
-          description="Full-screen GIS: drilled wells color-coded by historical risk, planned wells in cyan, registered risk zones as dashed envelopes."
+          description="Full-screen GIS: drilled wells worldwide color-coded by historical risk, planned wells in cyan, registered risk zones as dashed envelopes."
           breadcrumbs={[{ label: "Home", href: "#/app/dashboard" }, { label: "Well Map" }]}
         />
       </div>
@@ -241,12 +241,12 @@ export default function WellMapView() {
 
         <div className="flex items-center gap-2 min-w-[170px]">
           <Label className="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0">Depth ≤</Label>
-          <Slider value={[depthMax]} min={500} max={4500} step={100} onValueChange={([v]) => setDepthMax(v)} className="w-24" aria-label="Maximum total depth" />
+          <Slider value={[depthMax]} min={500} max={6000} step={100} onValueChange={([v]) => setDepthMax(v)} className="w-24" aria-label="Maximum total depth" />
           <span className="mono-num text-[11px] w-14">{fmtNum(depthMax)} m</span>
         </div>
         <div className="flex items-center gap-2 min-w-[150px]">
           <Label className="text-[10px] uppercase tracking-wider text-muted-foreground shrink-0">Spud ≥</Label>
-          <Slider value={[yearMin]} min={2013} max={2024} step={1} onValueChange={([v]) => setYearMin(v)} className="w-16" aria-label="Minimum spud year" />
+          <Slider value={[yearMin]} min={2010} max={2025} step={1} onValueChange={([v]) => setYearMin(v)} className="w-16" aria-label="Minimum spud year" />
           <span className="mono-num text-[11px] w-8">{yearMin}</span>
         </div>
 
@@ -274,10 +274,10 @@ export default function WellMapView() {
           <Select value={landmarkScope} onValueChange={setLandmarkScope}>
             <SelectTrigger size="sm" className="h-8 text-xs w-[110px]" aria-label="Landmark layer"><SelectValue /></SelectTrigger>
             <SelectContent>
+              <SelectItem value="ALL">All</SelectItem>
+              <SelectItem value="GLOBAL">Global</SelectItem>
               <SelectItem value="INDIA">India</SelectItem>
               <SelectItem value="INDIA_OFFSHORE">India offshore</SelectItem>
-              <SelectItem value="GLOBAL">Global</SelectItem>
-              <SelectItem value="ALL">All</SelectItem>
               <SelectItem value="OFF">Off</SelectItem>
             </SelectContent>
           </Select>

@@ -28,9 +28,9 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
         db.documentMeta.findMany({ where: { wellId: well.id }, orderBy: { createdAt: "desc" } }),
       ]);
 
-    // Distances to planned well W-501 when this isn't it
+    // Distances to planned well when this isn't it
     let distanceToPlannedKm: number | null = null;
-    const planned = await db.well.findUnique({ where: { code: "W-501" } });
+    const planned = await db.well.findFirst({ where: { OR: [{ isPlanned: true }, { type: "PLANNED" }] } });
     if (planned && planned.id !== well.id) {
       distanceToPlannedKm = Math.round(distanceKm(planned.latitude, planned.longitude, well.latitude, well.longitude) * 100) / 100;
     }
@@ -147,7 +147,7 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
     const { id } = await ctx.params;
     const existing = await db.well.findFirst({ where: { OR: [{ code: id.toUpperCase() }, { id }] } });
     if (!existing) throw new ApiError(404, "Well not found.");
-    if (existing.code === "W-501") throw new ApiError(400, "The demo planned well W-501 cannot be deleted.");
+    if (existing.isPlanned || existing.type === "PLANNED") throw new ApiError(400, "The demo planned well cannot be deleted.");
     await db.well.delete({ where: { id: existing.id } });
     await audit(user, "DELETE_WELL", `well:${existing.code}`, undefined, req);
     return NextResponse.json({ ok: true });

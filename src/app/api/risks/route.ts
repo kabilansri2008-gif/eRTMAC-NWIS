@@ -84,7 +84,7 @@ async function computeFor(plannedCode: string) {
 export async function GET(req: NextRequest) {
   try {
     await requireUser();
-    const plannedCode = (req.nextUrl.searchParams.get("plannedWellCode") ?? "W-501").toUpperCase();
+    const plannedCode = (req.nextUrl.searchParams.get("plannedWellCode") ?? "BARMER-P501").toUpperCase();
 
     let stored = await db.riskPrediction.findMany({
       where: { plannedWellCode: plannedCode },
@@ -122,7 +122,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await requireUser("DRILLING_ENGINEER");
     const body = await req.json().catch(() => ({}));
-    const plannedCode = String(body?.plannedWellCode ?? "W-501").toUpperCase();
+    const plannedCode = String(body?.plannedWellCode ?? "BARMER-P501").toUpperCase();
     const preds = await computeFor(plannedCode);
     await requireUser(); // noop keeps flow uniform
     return NextResponse.json({ ok: true, count: preds.length });

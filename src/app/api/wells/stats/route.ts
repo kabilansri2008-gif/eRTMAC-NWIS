@@ -136,7 +136,7 @@ export async function GET(req: NextRequest) {
 
     // ---- Similar preview (cached similarity)
     const sims = await db.similarityCache.findMany({
-      where: { targetCode: "W-501" },
+      where: { targetCode: "BARMER-P501" },
       orderBy: { overall: "desc" },
       take: 5,
     });
@@ -153,7 +153,7 @@ export async function GET(req: NextRequest) {
     const stuckZone = zones.find((z) => z.riskType === "STUCK_PIPE" && z.fieldCode === "FIELD_ALPHA");
     if (stuckZone) {
       const codes = JSON.parse(stuckZone.evidenceWellCodes) as string[];
-      insights.push({ kind: "AI_ANALYSIS", icon: "shield-alert", text: `${codes.length} high-risk zone${codes.length === 1 ? "" : "s"} detected near planned well W-501 — Stuck Pipe window ${stuckZone.depthFromM}\u2013${stuckZone.depthToM} m in ${stuckZone.formationName}.` });
+      insights.push({ kind: "AI_ANALYSIS", icon: "shield-alert", text: `${codes.length} high-risk zone${codes.length === 1 ? "" : "s"} detected near planned well BARMER-P501 — Stuck Pipe window ${stuckZone.depthFromM}\u2013${stuckZone.depthToM} m in ${stuckZone.formationName}.` });
     }
     insights.push({ kind: "HISTORICAL_DATA", icon: "target", text: `Well W-103 remains the most relevant offset with ~94% similarity at 1.8 km — same formation completion target and J-type profile.` });
     const stuckCount = eventTypeCounts.get("STUCK_PIPE") ?? 0;
@@ -161,7 +161,7 @@ export async function GET(req: NextRequest) {
     const worstFormation = formations[0];
     if (worstFormation) insights.push({ kind: "PREDICTION", icon: "layers", text: `${worstFormation.name} carries the highest formation-level risk score (${Math.round(worstFormation.riskScore * 100)}%), driven by ${worstFormation.problems} recorded problems and elevated pressure regime.` });
     const topNpt = nptCategories[0];
-    if (topNpt) insights.push({ kind: "AI_ANALYSIS", icon: "clock", text: `${topNpt.category.replace(/_/g, " ").toLowerCase()} dominates NPT with ${Math.round(topNpt.hours)} h across this workspace \u2014 benchmark offset performance before finalizing W-501 drilling program.` });
+    if (topNpt) insights.push({ kind: "AI_ANALYSIS", icon: "clock", text: `${topNpt.category.replace(/_/g, " ").toLowerCase()} dominates NPT with ${Math.round(topNpt.hours)} h across this workspace \u2014 benchmark offset performance before finalizing BARMER-P501 drilling program.` });
 
     return NextResponse.json({ cards, riskDistribution, eventsByType, nptCategories, nptVsDepth, formations: formations.slice(0, 10), recentEvents, recentAlerts, topSimilar, insights });
   } catch (err) {

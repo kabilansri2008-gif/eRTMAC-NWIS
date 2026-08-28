@@ -11,12 +11,15 @@ export async function GET(req: NextRequest) {
   try {
     await requireUser();
     const sp = req.nextUrl.searchParams;
-    const targetCode = (sp.get("plannedWellCode") ?? "W-501").toUpperCase();
+    const targetCode = (sp.get("plannedWellCode") ?? "").toUpperCase();
     const topN = Math.min(25, Math.max(1, Number(sp.get("topN") ?? 10)));
     const explainOffset = sp.get("offsetWellCode")?.toUpperCase() ?? undefined;
 
-    const target = await db.well.findUnique({ where: { code: targetCode } });
-    if (!target) throw new ApiError(404, `Planned well ${targetCode} not found.`);
+    let target = targetCode ? await db.well.findUnique({ where: { code: targetCode } }) : null;
+    if (!target) {
+      target = await db.well.findFirst({ where: { OR: [{ isPlanned: true }, { type: "PLANNED" }] } });
+    }
+    if (!target) throw new ApiError(404, `Planned well not found.`);
 
     const offsets = await db.well.findMany({
       where: { status: "DRILLED" },

@@ -134,15 +134,24 @@ export async function GET(req: NextRequest) {
   try {
     await requireUser();
     const sp = req.nextUrl.searchParams;
-    const plannedWellCode = (sp.get("plannedWellCode") ?? "W-501").trim().toUpperCase();
+    const plannedWellCode = (sp.get("plannedWellCode") ?? "").trim().toUpperCase();
     const radiusKm = Math.min(50, Math.max(1, num(sp.get("radiusKm"), 5)!));
 
-    const planned = await db.well.findUnique({
-      where: { code: plannedWellCode },
-      include: { field: true, trajectory: { orderBy: { seq: "asc" } } },
-    });
+    let planned = plannedWellCode
+      ? await db.well.findUnique({
+          where: { code: plannedWellCode },
+          include: { field: true, trajectory: { orderBy: { seq: "asc" } } },
+        })
+      : null;
+
     if (!planned) {
-      return NextResponse.json({ error: `Planned well ${plannedWellCode} not found.` }, { status: 404 });
+      planned = await db.well.findFirst({
+        where: { OR: [{ isPlanned: true }, { type: "PLANNED" }] },
+        include: { field: true, trajectory: { orderBy: { seq: "asc" } } },
+      });
+    }
+    if (!planned) {
+      return NextResponse.json({ error: `Planned well not found.` }, { status: 404 });
     }
 
     const plannedTd = planned.tdM || planned.plannedDepthM || 3450;

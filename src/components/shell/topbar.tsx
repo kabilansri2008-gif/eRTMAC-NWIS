@@ -44,7 +44,7 @@ export function Topbar({ onOpenSearch }: { onOpenSearch: () => void }) {
     api.get<{ items: Array<{ code: string; name: string; type: string; isPlanned: boolean }> }>("/api/wells?includePlanned=true")
       .then((d) => {
         const planned = d.items.filter((w) => w.type === "PLANNED" || w.isPlanned);
-        setPlannedWells(planned.length ? planned : [{ code: "W-501", name: "NWIS Pioneer 501" }]);
+        setPlannedWells(planned.length ? planned : [{ code: "BARMER-P501", name: "Barmer Pioneer 501" }]);
       })
       .catch(() => undefined);
     loadAlerts();
@@ -95,9 +95,9 @@ export function Topbar({ onOpenSearch }: { onOpenSearch: () => void }) {
       {/* Planned well selector */}
       <div className="hidden lg:block">
         <Select value={plannedWellCode} onValueChange={(v) => setPlannedWellCode(v)}>
-          <SelectTrigger size="sm" className="h-9 text-xs w-[140px]" aria-label="Selected well">
+          <SelectTrigger size="sm" className="h-9 text-xs w-[160px]" aria-label="Selected well">
             <span className="h-1.5 w-1.5 rounded-full bg-cyan-300 pulse-dot shrink-0" aria-hidden />
-            <SelectValue placeholder="W-501" />
+            <SelectValue placeholder="BARMER-P501" />
           </SelectTrigger>
           <SelectContent>
             {plannedWells.map((w) => (
